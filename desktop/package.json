@@ -1,7 +1,7 @@
 {
   "name": "sas-office-desktop",
   "productName": "SAS Office",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "برنامج سطح المكتب لمكتب وبوابة أكاديمية سلام الرياضية",
   "author": "Salam Academy Sports",
   "homepage": "https://sas-egy.net",
@@ -31,6 +31,7 @@
     "files": [
       "src/**/*",
       "build/icon.png",
+      "build/icon.ico",
       "package.json"
     ],
     "artifactName": "SAS-Office-${version}-${os}-${arch}.${ext}",

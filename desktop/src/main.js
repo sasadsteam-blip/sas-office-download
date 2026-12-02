@@ -104,7 +104,7 @@ function createWindow() {
   win = new BrowserWindow({
     x: st.x, y: st.y, width: st.width || 1440, height: st.height || 900, minWidth: 1024, minHeight: 680,
     title: 'مكتب SAS', backgroundColor: '#0d1411', show: false,
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: path.join(__dirname, '..', 'build', isWin ? 'icon.ico' : 'icon.png'),
     titleBarStyle: 'hidden',
     ...(isWin ? { titleBarOverlay: { color: '#0d1310', symbolColor: '#c9d3cc', height: BAR - 1 } } : {}),
     ...(isMac ? { trafficLightPosition: { x: 14, y: 13 } } : {}),
