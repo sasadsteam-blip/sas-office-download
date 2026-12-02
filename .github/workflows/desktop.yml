@@ -1,0 +1,56 @@
+name: Desktop app (Windows & macOS)
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+            tag: win
+          - os: macos-latest
+            target: --mac
+            tag: mac
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Build
+        run: |
+          set -o pipefail
+          npx electron-builder ${{ matrix.target }} --publish never 2>&1 | tee build-${{ matrix.tag }}.log
+      - name: Publish to the GitHub release
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          gh release view "v$VER" >/dev/null 2>&1 || gh release create "v$VER" --title "SAS Office $VER" --notes "برنامج مكتب SAS للكمبيوتر — الإصدار $VER" || true
+          shopt -s nullglob
+          FILES=(dist/*.exe dist/*.dmg dist/*.zip dist/latest*.yml dist/*.blockmap)
+          gh release upload "v$VER" "${FILES[@]}" --clobber
+      - name: Attach the build log when something fails
+        if: failure()
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          gh release view "v$VER" >/dev/null 2>&1 || gh release create "v$VER" --title "SAS Office $VER" --notes "build log" || true
+          gh release upload "v$VER" build-${{ matrix.tag }}.log --clobber || true
