@@ -18,7 +18,7 @@ jobs:
           - os: windows-latest
             target: --win
             tag: win
-          - os: macos-latest
+          - os: macos-13
             target: --mac
             tag: mac
     runs-on: ${{ matrix.os }}
