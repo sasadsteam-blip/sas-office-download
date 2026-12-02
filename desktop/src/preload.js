@@ -8,3 +8,9 @@ contextBridge.exposeInMainWorld('sasDesktop', {
 });
 const mark = () => document.documentElement && document.documentElement.classList.add('sas-desktop');
 mark(); document.addEventListener('DOMContentLoaded', mark);
+// tell the app which language the office is shown in, so the title bar, menus and update window follow it
+const sendLang = () => { const l = (document.documentElement && document.documentElement.lang) || 'ar'; ipcRenderer.send('sas:lang', /^en/i.test(l) ? 'en' : 'ar'); };
+document.addEventListener('DOMContentLoaded', () => {
+  sendLang();
+  new MutationObserver(sendLang).observe(document.documentElement, { attributes: true, attributeFilter: ['lang', 'dir'] });
+});

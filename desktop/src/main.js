@@ -8,7 +8,7 @@ const fs = require('fs');
 const DEV = !app.isPackaged && process.env.SAS_SITE; // local testing only
 const SITE = DEV || 'https://sas-egy.net';
 const HOME = SITE + '/#/office';
-const BAR = 48;
+const BAR = 40;
 const ALLOWED_HOSTS = new Set(['sas-egy.net', 'www.sas-egy.net', 'lkphjkzvmkvoffszgpmh.supabase.co', 'accounts.google.com']);
 const STAFF_ROUTES = new Set(['office', 'portal', 'login', 'reset']);
 const isMac = process.platform === 'darwin';
@@ -36,7 +36,10 @@ const sectionOf = (url) => {
 
 let win = null, site = null, updWin = null, unseen = 0;
 const upd = { version: '', percent: 0, ready: false, error: false };
-const state = { ready: false, failed: false, loading: true, online: true, slow: false, updateReady: '', fullscreen: false, lastUrl: '' };
+const state = { ready: false, failed: false, loading: true, online: true, slow: false, updateReady: '', fullscreen: false, lastUrl: '', title: '', lang: 'ar' };
+// the app speaks the office language (Arabic / English), like the website
+const L = (ar, en) => (state.lang === 'en' ? en : ar);
+{ const saved = readJson('prefs.json', {}); if (saved.lang === 'en') state.lang = 'en'; }
 
 function pushState() {
   if (!win || win.isDestroyed()) return;
@@ -103,8 +106,8 @@ function createWindow() {
     title: 'مكتب SAS', backgroundColor: '#0d1411', show: false,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     titleBarStyle: 'hidden',
-    ...(isWin ? { titleBarOverlay: { color: '#0f1814', symbolColor: '#e8dcb5', height: BAR - 1 } } : {}),
-    ...(isMac ? { trafficLightPosition: { x: 18, y: 17 } } : {}),
+    ...(isWin ? { titleBarOverlay: { color: '#0d1310', symbolColor: '#c9d3cc', height: BAR - 1 } } : {}),
+    ...(isMac ? { trafficLightPosition: { x: 14, y: 13 } } : {}),
     webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
   });
   if (!isMac) win.setMenuBarVisibility(false);
@@ -157,13 +160,16 @@ function createWindow() {
     state.failed = true; state.online = false; state.lastUrl = url || state.lastUrl; showSite(false); pushState();
   });
   wc.on('render-process-gone', () => { state.failed = true; showSite(false); pushState(); });
-  wc.on('page-title-updated', (_e, title) => win && win.setTitle(title && !/^https?:/.test(title) ? title : 'مكتب SAS'));
+  wc.on('page-title-updated', (_e, title) => {
+    const clean = title && !/^https?:/.test(title) ? title.split('|')[0].trim() : '';
+    state.title = clean; if (win) win.setTitle(clean ? clean + ' — ' + L('مكتب SAS', 'SAS Office') : L('مكتب SAS', 'SAS Office')); pushState();
+  });
   wc.on('context-menu', (_e, p) => {
     const items = [];
-    if (p.isEditable) items.push({ label: 'قص', role: 'cut', enabled: p.editFlags.canCut }, { label: 'نسخ', role: 'copy', enabled: p.editFlags.canCopy }, { label: 'لصق', role: 'paste', enabled: p.editFlags.canPaste }, { type: 'separator' }, { label: 'تحديد الكل', role: 'selectAll' });
-    else if (p.selectionText) items.push({ label: 'نسخ', role: 'copy' });
-    if (p.linkURL) items.push({ type: 'separator' }, { label: 'نسخ الرابط', click: () => clipboard.writeText(p.linkURL) }, { label: 'فتح في المتصفح', click: () => shell.openExternal(p.linkURL) });
-    if (!items.length) items.push({ label: 'رجوع', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'تحديث الصفحة', click: () => wc.reload() }, { label: 'طباعة…', click: () => wc.print() });
+    if (p.isEditable) items.push({ label: L('قص', 'Cut'), role: 'cut', enabled: p.editFlags.canCut }, { label: L('نسخ', 'Copy'), role: 'copy', enabled: p.editFlags.canCopy }, { label: L('لصق', 'Paste'), role: 'paste', enabled: p.editFlags.canPaste }, { type: 'separator' }, { label: L('تحديد الكل', 'Select all'), role: 'selectAll' });
+    else if (p.selectionText) items.push({ label: L('نسخ', 'Copy'), role: 'copy' });
+    if (p.linkURL) items.push({ type: 'separator' }, { label: L('نسخ الرابط', 'Copy link'), click: () => clipboard.writeText(p.linkURL) }, { label: L('فتح في المتصفح', 'Open in browser'), click: () => shell.openExternal(p.linkURL) });
+    if (!items.length) items.push({ label: L('رجوع', 'Back'), enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: L('تحديث الصفحة', 'Reload'), click: () => wc.reload() }, { label: L('طباعة…', 'Print…'), click: () => wc.print() });
     Menu.buildFromTemplate(items).popup({ window: win });
   });
 
@@ -196,29 +202,45 @@ ipcMain.on('sas:attention', (_e, n) => {
 });
 ipcMain.on('shell:menu', (_e, pos) => appMenu().popup({ window: win, x: pos && pos.x, y: pos && pos.y }));
 ipcMain.handle('sas:version', () => app.getVersion());
+ipcMain.on('sas:lang', (_e, lg) => {
+  const v = lg === 'en' ? 'en' : 'ar'; if (v === state.lang) return;
+  state.lang = v; writeJson('prefs.json', { lang: v }); buildMenu(); pushState(); sendUpd();
+});
 
 function about() {
-  dialog.showMessageBox(win, { type: 'info', title: 'حول البرنامج', icon: path.join(__dirname, 'img', 'logo.png'), message: 'مكتب SAS — أكاديمية سلام الرياضية', detail: `الإصدار ${app.getVersion()}\nالمكتب وبوابة الموظفين على sas-egy.net\nيتحدّث البرنامج تلقائيًا.\n\nتصميم وتطوير Athar`, buttons: ['تم'] });
+  dialog.showMessageBox(win, { type: 'info', title: L('حول البرنامج', 'About'), icon: path.join(__dirname, 'img', 'logo.png'), message: L('مكتب SAS — أكاديمية سلام الرياضية', 'SAS Office — Salam Academy Sports'), detail: L(`الإصدار ${app.getVersion()}\nالمكتب وبوابة الموظفين على sas-egy.net\nيتحدّث البرنامج تلقائيًا.\n\nتصميم وتطوير Athar`, `Version ${app.getVersion()}\nThe office and staff portal of sas-egy.net\nUpdates itself automatically.\n\nDesigned & developed by Athar`), buttons: [L('تم', 'OK')] });
 }
 async function clearData() {
-  const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['مسح وتسجيل الخروج', 'إلغاء'], defaultId: 1, cancelId: 1, message: 'مسح بيانات البرنامج؟', detail: 'سيتم تسجيل الخروج ومسح البيانات المؤقتة لهذا الجهاز فقط.' });
+  const r = await dialog.showMessageBox(win, { type: 'warning', buttons: [L('مسح وتسجيل الخروج', 'Clear & sign out'), L('إلغاء', 'Cancel')], defaultId: 1, cancelId: 1, message: L('مسح بيانات البرنامج؟', 'Clear the app data?'), detail: L('سيتم تسجيل الخروج ومسح البيانات المؤقتة لهذا الجهاز فقط.', 'You will be signed out and this computer’s temporary data will be cleared.') });
   if (r.response === 0) { await session.defaultSession.clearStorageData(); writeJson('last.json', {}); go('office'); }
+}
+// switch the office language from the app menu (uses the site's own language button)
+function toggleLang() {
+  if (!site) return;
+  site.webContents.executeJavaScript(`(function(){var b=document.querySelector('[data-action="lang"]');if(b){b.click();return 1}try{localStorage.setItem('sas-lang',${JSON.stringify(state.lang === 'en' ? 'ar' : 'en')})}catch(e){}location.reload();return 0})()`).catch(() => {});
 }
 function appMenu() {
   return Menu.buildFromTemplate([
-    { label: 'تحديث الصفحة', accelerator: 'CmdOrCtrl+R', click: () => site && site.webContents.reload() },
-    { label: 'طباعة…', accelerator: 'CmdOrCtrl+P', click: () => site && site.webContents.print() },
+    { label: L('المكتب', 'Office'), accelerator: 'CmdOrCtrl+1', click: () => go('office') },
+    { label: L('البوابة', 'Portal'), accelerator: 'CmdOrCtrl+2', click: () => go('portal') },
+    { label: L('شبّاك التحصيل', 'Cash desk'), accelerator: 'CmdOrCtrl+3', click: () => go('portal/payments') },
+    { label: L('التسجيل والحضور', 'Registration & attendance'), accelerator: 'CmdOrCtrl+4', click: () => go('portal/desk') },
     { type: 'separator' },
-    { label: 'تكبير الخط', accelerator: 'CmdOrCtrl+=', click: () => zoom(0.5) },
-    { label: 'تصغير الخط', accelerator: 'CmdOrCtrl+-', click: () => zoom(-0.5) },
-    { label: 'الحجم الطبيعي', accelerator: 'CmdOrCtrl+0', click: () => zoom(0) },
-    { label: 'ملء الشاشة', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => win && win.setFullScreen(!win.isFullScreen()) },
+    { label: L('English', 'العربية'), click: toggleLang },
+    { label: L('تحديث الصفحة', 'Reload'), accelerator: 'CmdOrCtrl+R', click: () => site && site.webContents.reload() },
+    { label: L('طباعة…', 'Print…'), accelerator: 'CmdOrCtrl+P', click: () => site && site.webContents.print() },
+    { label: L('حجم العرض', 'Zoom'), submenu: [
+      { label: L('تكبير', 'Zoom in'), accelerator: 'CmdOrCtrl+=', click: () => zoom(0.5) },
+      { label: L('تصغير', 'Zoom out'), accelerator: 'CmdOrCtrl+-', click: () => zoom(-0.5) },
+      { label: L('الحجم الطبيعي', 'Actual size'), accelerator: 'CmdOrCtrl+0', click: () => zoom(0) }
+    ] },
+    { label: L('ملء الشاشة', 'Full screen'), accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => win && win.setFullScreen(!win.isFullScreen()) },
     { type: 'separator' },
-    { label: 'التحقق من وجود تحديث', click: () => checkUpdates(true) },
-    { label: 'مسح البيانات وتسجيل الخروج…', click: clearData },
+    { label: L('التحقق من وجود تحديث', 'Check for updates'), click: () => checkUpdates(true) },
+    { label: L('مسح البيانات وتسجيل الخروج…', 'Clear data & sign out…'), click: clearData },
+    { label: L('حول البرنامج', 'About SAS Office'), click: about },
     { type: 'separator' },
-    { label: 'حول البرنامج', click: about },
-    { label: 'إنهاء', accelerator: isMac ? 'Cmd+Q' : 'Alt+F4', click: () => app.quit() }
+    { label: L('إنهاء', 'Quit'), accelerator: isMac ? 'Cmd+Q' : 'Alt+F4', click: () => app.quit() }
   ]);
 }
 
@@ -247,10 +269,10 @@ function onKeys(e, input) {
 function buildMenu() {
   if (!isMac) { Menu.setApplicationMenu(null); return; }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'SAS Office', submenu: [{ label: 'حول مكتب SAS', click: about }, { label: 'التحقق من وجود تحديث', click: () => checkUpdates(true) }, { type: 'separator' }, { label: 'إخفاء', role: 'hide' }, { label: 'إخفاء الآخرين', role: 'hideOthers' }, { type: 'separator' }, { label: 'إنهاء', role: 'quit' }] },
-    { label: 'تحرير', submenu: [{ label: 'تراجع', role: 'undo' }, { label: 'إعادة', role: 'redo' }, { type: 'separator' }, { label: 'قص', role: 'cut' }, { label: 'نسخ', role: 'copy' }, { label: 'لصق', role: 'paste' }, { label: 'تحديد الكل', role: 'selectAll' }] },
-    { label: 'انتقال', submenu: [{ label: 'المكتب', accelerator: 'Cmd+1', click: () => go('office') }, { label: 'البوابة', accelerator: 'Cmd+2', click: () => go('portal') }, { label: 'شبّاك التحصيل', accelerator: 'Cmd+3', click: () => go('portal/payments') }, { label: 'التسجيل والحضور', accelerator: 'Cmd+4', click: () => go('portal/desk') }] },
-    { label: 'نافذة', role: 'windowMenu' }
+    { label: 'SAS Office', submenu: [{ label: L('حول مكتب SAS', 'About SAS Office'), click: about }, { label: L('التحقق من وجود تحديث', 'Check for updates'), click: () => checkUpdates(true) }, { type: 'separator' }, { label: L('إخفاء', 'Hide'), role: 'hide' }, { label: L('إخفاء الآخرين', 'Hide others'), role: 'hideOthers' }, { type: 'separator' }, { label: L('إنهاء', 'Quit'), role: 'quit' }] },
+    { label: L('تحرير', 'Edit'), submenu: [{ label: L('تراجع', 'Undo'), role: 'undo' }, { label: L('إعادة', 'Redo'), role: 'redo' }, { type: 'separator' }, { label: L('قص', 'Cut'), role: 'cut' }, { label: L('نسخ', 'Copy'), role: 'copy' }, { label: L('لصق', 'Paste'), role: 'paste' }, { label: L('تحديد الكل', 'Select all'), role: 'selectAll' }] },
+    { label: L('انتقال', 'Go'), submenu: [{ label: L('المكتب', 'Office'), accelerator: 'Cmd+1', click: () => go('office') }, { label: L('البوابة', 'Portal'), accelerator: 'Cmd+2', click: () => go('portal') }, { label: L('شبّاك التحصيل', 'Cash desk'), accelerator: 'Cmd+3', click: () => go('portal/payments') }, { label: L('التسجيل والحضور', 'Registration & attendance'), accelerator: 'Cmd+4', click: () => go('portal/desk') }, { type: 'separator' }, { label: L('English', 'العربية'), click: toggleLang }] },
+    { label: L('نافذة', 'Window'), role: 'windowMenu' }
   ]));
 }
 
@@ -258,7 +280,7 @@ function buildMenu() {
 // A new version downloads by itself; a small window shows the progress and then "restart & update".
 // Nothing has to be downloaded or installed by hand, and sign-in and data stay as they are.
 let updater = null;
-function sendUpd() { if (updWin && !updWin.isDestroyed()) updWin.webContents.send('shell:update', { ...upd, current: app.getVersion() }); state.updateReady = upd.ready ? upd.version : ''; pushState(); }
+function sendUpd() { if (updWin && !updWin.isDestroyed()) updWin.webContents.send('shell:update', { ...upd, current: app.getVersion(), lang: state.lang }); state.updateReady = upd.ready ? upd.version : ''; pushState(); }
 function showUpdateWindow() {
   if (!win) return;
   if (updWin && !updWin.isDestroyed()) { updWin.show(); return sendUpd(); }
@@ -272,7 +294,7 @@ function showUpdateWindow() {
   updWin.on('closed', () => { updWin = null; });
 }
 function checkUpdates(manual) {
-  if (!app.isPackaged) { if (manual) dialog.showMessageBox(win, { message: 'التحديث التلقائي يعمل في النسخة المثبّتة فقط.' }); return; }
+  if (!app.isPackaged) { if (manual) dialog.showMessageBox(win, { message: L('التحديث التلقائي يعمل في النسخة المثبّتة فقط.', 'Automatic updates work in the installed app only.') }); return; }
   try {
     if (!updater) {
       updater = require('electron-updater').autoUpdater;
@@ -280,8 +302,8 @@ function checkUpdates(manual) {
       updater.on('update-available', (info) => { upd.version = info.version; upd.percent = 0; upd.ready = false; upd.error = false; showUpdateWindow(); sendUpd(); });
       updater.on('download-progress', (p) => { upd.percent = p.percent; sendUpd(); });
       updater.on('update-downloaded', (info) => { upd.version = info.version; upd.ready = true; upd.percent = 100; showUpdateWindow(); sendUpd(); });
-      updater.on('update-not-available', () => { if (updater._manual) dialog.showMessageBox(win, { type: 'info', message: 'أنت تستخدم أحدث إصدار.', detail: 'الإصدار ' + app.getVersion() }); });
-      updater.on('error', (err) => { if (upd.version && !upd.ready) { upd.error = true; sendUpd(); } if (updater._manual) dialog.showMessageBox(win, { type: 'warning', message: 'تعذّر التحقق من التحديثات الآن.', detail: 'تأكد من الاتصال بالإنترنت وحاول بعد قليل.\n\n' + String((err && err.message) || err || '').slice(0, 300) }); });
+      updater.on('update-not-available', () => { if (updater._manual) dialog.showMessageBox(win, { type: 'info', message: L('أنت تستخدم أحدث إصدار.', 'You have the latest version.'), detail: L('الإصدار ', 'Version ') + app.getVersion() }); });
+      updater.on('error', (err) => { if (upd.version && !upd.ready) { upd.error = true; sendUpd(); } if (updater._manual) dialog.showMessageBox(win, { type: 'warning', message: L('تعذّر التحقق من التحديثات الآن.', 'Could not check for updates right now.'), detail: L('تأكد من الاتصال بالإنترنت وحاول بعد قليل.', 'Check your internet connection and try again shortly.') + '\n\n' + String((err && err.message) || err || '').slice(0, 300) }); });
     }
     updater._manual = manual;
     if (upd.ready) { showUpdateWindow(); return; }
