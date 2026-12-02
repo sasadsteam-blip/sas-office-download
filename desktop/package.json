@@ -1,0 +1,131 @@
+{
+  "name": "sas-office-desktop",
+  "productName": "SAS Office",
+  "version": "1.3.0",
+  "description": "برنامج سطح المكتب لمكتب وبوابة أكاديمية سلام الرياضية",
+  "author": "Salam Academy Sports",
+  "homepage": "https://sas-egy.net",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "release": "electron-builder --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.3.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "net.sas-egy.office",
+    "productName": "SAS Office",
+    "copyright": "© Salam Academy Sports",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "artifactName": "SAS-Office-${version}-${os}-${arch}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sasadsteam-blip",
+        "repo": "sas-office-download",
+        "releaseType": "release"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "executableName": "SAS Office"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "مكتب SAS",
+      "uninstallDisplayName": "SAS Office",
+      "artifactName": "SAS-Office-Setup.${ext}",
+      "runAfterFinish": true,
+      "installerLanguages": [
+        "ar_SA",
+        "en_US"
+      ],
+      "language": "1025",
+      "multiLanguageInstaller": false,
+      "deleteAppDataOnUninstall": false,
+      "menuCategory": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.business",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSLocationWhenInUseUsageDescription": "يستخدم مكتب SAS موقعك لتسجيل حضور الموظفين من مكان العمل.",
+        "NSLocationUsageDescription": "يستخدم مكتب SAS موقعك لتسجيل حضور الموظفين من مكان العمل.",
+        "NSCameraUsageDescription": "يستخدم مكتب SAS الكاميرا لقراءة كروت اللاعبين في التسجيل والحضور."
+      }
+    },
+    "dmg": {
+      "title": "SAS Office",
+      "artifactName": "SAS-Office-mac.${ext}",
+      "background": "build/dmg-bg.png",
+      "iconSize": 96,
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "contents": [
+        {
+          "x": 150,
+          "y": 190
+        },
+        {
+          "x": 390,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  }
+}

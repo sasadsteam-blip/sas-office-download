@@ -1,0 +1,307 @@
+// SAS Office — desktop app for the academy office & staff portal (Windows / macOS).
+// The window is the app's own shell (title bar with sections, splash, offline screen) and the live office
+// is shown inside it, so staff always get the latest version. Public website pages open in the normal browser.
+const { app, BrowserWindow, WebContentsView, Menu, shell, session, ipcMain, dialog, nativeTheme, clipboard, net } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const DEV = !app.isPackaged && process.env.SAS_SITE; // local testing only
+const SITE = DEV || 'https://sas-egy.net';
+const HOME = SITE + '/#/office';
+const BAR = 48;
+const ALLOWED_HOSTS = new Set(['sas-egy.net', 'www.sas-egy.net', 'lkphjkzvmkvoffszgpmh.supabase.co', 'accounts.google.com']);
+const STAFF_ROUTES = new Set(['office', 'portal', 'login', 'reset']);
+const isMac = process.platform === 'darwin';
+const isWin = process.platform === 'win32';
+
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+// use the operating system's location service (Windows Location / macOS Location Services) for attendance check-in
+app.commandLine.appendSwitch('enable-features', 'WinrtGeolocationImplementation');
+app.setAppUserModelId('net.sas-egy.office');
+
+// ---------- remembered window size and last page ----------
+const file = (n) => path.join(app.getPath('userData'), n);
+const readJson = (n, d) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch { return d; } };
+const writeJson = (n, v) => { try { fs.writeFileSync(file(n), JSON.stringify(v)); } catch { /* ignore */ } };
+const allowed = (url) => { try { const u = new URL(url); return (u.protocol === 'https:' && ALLOWED_HOSTS.has(u.hostname)) || (DEV && url.startsWith(DEV)); } catch { return false; } };
+const routeOf = (url) => { try { const u = new URL(url); return (u.hash || '').replace(/^#\/?/, ''); } catch { return ''; } };
+const sectionOf = (url) => {
+  const r = routeOf(url);
+  if (r.startsWith('portal/payments')) return 'payments';
+  if (r.startsWith('portal/desk')) return 'desk';
+  if (r.startsWith('portal')) return 'portal';
+  if (r.startsWith('office')) return 'office';
+  return '';
+};
+
+let win = null, site = null, updWin = null, unseen = 0;
+const upd = { version: '', percent: 0, ready: false, error: false };
+const state = { ready: false, failed: false, loading: true, online: true, slow: false, updateReady: '', fullscreen: false, lastUrl: '' };
+
+function pushState() {
+  if (!win || win.isDestroyed()) return;
+  const wc = site && site.webContents; const h = wc && wc.navigationHistory;
+  win.webContents.send('shell:state', {
+    ...state, version: app.getVersion(), section: wc ? sectionOf(wc.getURL()) : '',
+    canBack: !!(h && h.canGoBack()), canForward: !!(h && h.canGoForward())
+  });
+}
+
+function layout() {
+  if (!win || !site) return;
+  const [w, h] = win.getContentSize();
+  site.setBounds({ x: 0, y: BAR, width: w, height: Math.max(0, h - BAR) });
+}
+let attached = false;
+function showSite(on) {
+  if (!site || on === attached) return;
+  if (on) { win.contentView.addChildView(site); layout(); site.webContents.focus(); } else win.contentView.removeChildView(site);
+  attached = on;
+}
+
+// The office inside the app: hide website-only parts (public header/footer, chat bubble, "download the app" prompts)
+const SITE_CSS = `
+/* the app is the office & staff portal only: no public-website header, footer, links or chat */
+#app > header.header, #app > footer.footer, .soc-rail, .sc-fab, .sc-panel,
+.o-desk-top, .o-desk-link, .o-desk-banner, [data-p="desk-app"],
+a.o-site-link[href="#/"], a.p-site-link[href="#/"], .mobile-dash-nav a[href="#/"], .o-pop a[href="#/"], .p-auth-copy { display: none !important; }
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-thumb { background: rgba(150, 160, 150, .28); border-radius: 8px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(150, 160, 150, .45); }
+::-webkit-scrollbar-track { background: transparent; }
+.p-auth { min-height: 100vh; display: grid; align-items: center; }
+/* desktop app: staff sign-in screen */
+.p-applogin { min-height: 100vh; display: grid; place-items: center; padding: 32px; background: radial-gradient(900px 600px at 80% 20%, rgba(201,162,74,.10), transparent 60%), radial-gradient(800px 600px at 10% 100%, rgba(40,120,80,.14), transparent 60%), #111a15; color: #eee6cc; }
+.pal-wrap { width: min(980px, 100%); display: grid; grid-template-columns: 1.05fr 1fr; border-radius: 26px; overflow: hidden; border: 1px solid rgba(233,220,181,.10); box-shadow: 0 30px 80px rgba(0,0,0,.45); background: #15201a; }
+.pal-side { padding: 48px 44px; display: flex; flex-direction: column; justify-content: center; gap: 14px; background: linear-gradient(160deg, rgba(201,162,74,.16), rgba(201,162,74,.02) 55%), #17241d; border-inline-end: 1px solid rgba(233,220,181,.08); }
+.pal-side img { width: 88px; height: 88px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(214,178,90,.4), 0 12px 30px rgba(0,0,0,.35); }
+.pal-side h1 { font-size: 34px; font-weight: 800; margin: 6px 0 0; color: #f3ead0; }
+.pal-side p { color: #a9b9ae; line-height: 1.9; font-size: 15px; margin: 0; }
+.pal-side ul { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 10px; }
+.pal-side li { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14.5px; color: #e6dcc0; }
+.pal-side li svg { width: 20px; height: 20px; padding: 3px; border-radius: 50%; background: rgba(214,178,90,.18); color: #d9b45c; flex: none; }
+.pal-card { padding: 44px 42px; display: flex; flex-direction: column; justify-content: center; }
+.pal-card h2 { font-size: 24px; font-weight: 800; margin: 0; color: #f3ead0; }
+.pal-sub { color: #a9b9ae; margin: 6px 0 18px; font-size: 14.5px; }
+.pal-card .p-tabs { margin-bottom: 18px; }
+.pal-card .field { color: #d9d0b4; }
+.pal-card input { background: #0f1713 !important; border-color: rgba(233,220,181,.14) !important; color: #f3ead0 !important; }
+.pal-card input:focus { border-color: #c9a24a !important; box-shadow: 0 0 0 3px rgba(201,162,74,.18) !important; }
+.pal-note { display: block; margin-top: 18px; color: #8fa196; font-size: 12.5px; line-height: 1.7; }
+@media (max-width: 860px) { .pal-wrap { grid-template-columns: 1fr; } .pal-side { padding: 30px; } .pal-side ul { display: none; } }
+.pal-card .btn.full { background: linear-gradient(145deg, #e2c06b, #b38a2e) !important; color: #14201a !important; border: 0 !important; font-weight: 800; box-shadow: 0 10px 26px rgba(201,162,74,.22); }
+.pal-card .btn.full:hover { filter: brightness(1.06); }
+.pal-card .p-forgot-link { display: none; }
+#app > main.p-applogin { zoom: 1 !important; }
+
+`;
+
+function createWindow() {
+  const st = readJson('window-state.json', { width: 1440, height: 900, maximized: true });
+  win = new BrowserWindow({
+    x: st.x, y: st.y, width: st.width || 1440, height: st.height || 900, minWidth: 1024, minHeight: 680,
+    title: 'مكتب SAS', backgroundColor: '#0d1411', show: false,
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    titleBarStyle: 'hidden',
+    ...(isWin ? { titleBarOverlay: { color: '#0f1814', symbolColor: '#e8dcb5', height: BAR - 1 } } : {}),
+    ...(isMac ? { trafficLightPosition: { x: 18, y: 17 } } : {}),
+    webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
+  });
+  if (!isMac) win.setMenuBarVisibility(false);
+  if (st.maximized) win.maximize();
+  win.loadFile(path.join(__dirname, 'shell.html'));
+  win.once('ready-to-show', () => win.show());
+  const save = () => { try { if (!win.isFullScreen()) writeJson('window-state.json', { ...win.getNormalBounds(), maximized: win.isMaximized() }); } catch { /* ignore */ } };
+  ['resize', 'move', 'close'].forEach((ev) => win.on(ev, save));
+  ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, () => { state.fullscreen = win.isFullScreen(); layout(); pushState(); }));
+  win.on('closed', () => { win = null; site = null; attached = false; });
+  win.on('focus', () => { unseen = 0; win.flashFrame(false); try { app.setBadgeCount(0); } catch { /* ignore */ } });
+  win.webContents.on('before-input-event', onKeys);
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+
+  // ----- the office view -----
+  site = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
+  site.setBackgroundColor('#131916');
+  const wc = site.webContents;
+  wc.on('before-input-event', onKeys);
+  wc.on('dom-ready', () => wc.insertCSS(SITE_CSS).catch(() => {}));
+
+  // Links outside the academy open in the normal browser (WhatsApp, maps, payment pages…); receipts & reports open in a window
+  wc.setWindowOpenHandler(({ url }) => {
+    if (url === 'about:blank' || /^https:\/\/sas-egy\.net\/(#\/(office|portal)|[^#]*\.(pdf|png|jpe?g|csv|xlsx))/.test(url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: '#ffffff', icon: path.join(__dirname, '..', 'build', 'icon.png') } };
+    if (/^(https?:|mailto:|tel:|whatsapp:)/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (e, url) => { if (!allowed(url)) { e.preventDefault(); if (/^(https?:|mailto:|tel:)/.test(url)) shell.openExternal(url); } });
+
+  // Staff office & portal only: public website pages open in the browser and the app returns to the office
+  const guard = (url) => {
+    let u; try { u = new URL(url); } catch { return; }
+    if (!u.hostname.endsWith('sas-egy.net') && !(DEV && url.startsWith(DEV))) return;
+    const first = routeOf(url).split(/[/?]/)[0];
+    if (STAFF_ROUTES.has(first)) { if (first === 'office' || first === 'portal') writeJson('last.json', { url }); return; }
+    if (first) shell.openExternal(url);
+    wc.loadURL(HOME);
+  };
+  wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) { guard(url); pushState(); } });
+  wc.on('did-navigate', (_e, url) => { guard(url); pushState(); });
+  wc.on('did-start-loading', () => { state.loading = true; pushState(); });
+  wc.on('did-stop-loading', () => { state.loading = false; pushState(); });
+  wc.on('did-finish-load', () => {
+    if (state.failed) return;
+    state.ready = true; state.online = true; state.slow = false;
+    setTimeout(() => { showSite(true); pushState(); }, attached ? 0 : 250);
+  });
+  wc.on('did-fail-load', (_e, code, _d, url, isMain) => {
+    if (!isMain || code === -3) return;
+    state.failed = true; state.online = false; state.lastUrl = url || state.lastUrl; showSite(false); pushState();
+  });
+  wc.on('render-process-gone', () => { state.failed = true; showSite(false); pushState(); });
+  wc.on('page-title-updated', (_e, title) => win && win.setTitle(title && !/^https?:/.test(title) ? title : 'مكتب SAS'));
+  wc.on('context-menu', (_e, p) => {
+    const items = [];
+    if (p.isEditable) items.push({ label: 'قص', role: 'cut', enabled: p.editFlags.canCut }, { label: 'نسخ', role: 'copy', enabled: p.editFlags.canCopy }, { label: 'لصق', role: 'paste', enabled: p.editFlags.canPaste }, { type: 'separator' }, { label: 'تحديد الكل', role: 'selectAll' });
+    else if (p.selectionText) items.push({ label: 'نسخ', role: 'copy' });
+    if (p.linkURL) items.push({ type: 'separator' }, { label: 'نسخ الرابط', click: () => clipboard.writeText(p.linkURL) }, { label: 'فتح في المتصفح', click: () => shell.openExternal(p.linkURL) });
+    if (!items.length) items.push({ label: 'رجوع', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() }, { label: 'تحديث الصفحة', click: () => wc.reload() }, { label: 'طباعة…', click: () => wc.print() });
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
+
+  const last = readJson('last.json', {}).url;
+  state.lastUrl = last && last.startsWith(SITE + '/#/') && /#\/(office|portal)/.test(last) ? last : HOME;
+  setTimeout(() => { if (!state.ready && !state.failed) { state.slow = true; pushState(); } }, 9000);
+  // always start from the newest version of the office (old copies of pages and styles are dropped)
+  session.defaultSession.clearCache().catch(() => {}).finally(() => wc.loadURL(state.lastUrl));
+}
+
+// ---------- title-bar actions ----------
+const go = (r) => { if (!site) return; state.failed = false; site.webContents.loadURL(SITE + '/#/' + r); };
+const retry = () => { if (!site || !state.failed) return; state.failed = false; state.online = true; pushState(); site.webContents.loadURL(state.lastUrl || HOME); };
+const zoom = (d) => { if (!site) return; const wc = site.webContents; wc.setZoomLevel(d === 0 ? 0 : Math.max(-3, Math.min(4, wc.getZoomLevel() + d))); };
+ipcMain.on('shell:shell-ready', pushState);
+ipcMain.on('shell:go', (_e, r) => { if (['office', 'portal', 'portal/payments', 'portal/desk'].includes(r)) go(r); });
+ipcMain.on('shell:back', () => site && site.webContents.navigationHistory.canGoBack() && site.webContents.navigationHistory.goBack());
+ipcMain.on('shell:forward', () => site && site.webContents.navigationHistory.canGoForward() && site.webContents.navigationHistory.goForward());
+ipcMain.on('shell:reload', () => { if (state.failed) retry(); else if (site) site.webContents.reload(); });
+ipcMain.on('shell:retry', retry);
+ipcMain.on('shell:install-update', () => { if (updater && upd.ready) { app.isQuitting = true; setImmediate(() => updater.quitAndInstall(true, true)); } });
+ipcMain.on('shell:update-later', () => { if (updWin && !updWin.isDestroyed()) updWin.close(); });
+ipcMain.on('shell:update-ready-ui', () => sendUpd());
+ipcMain.on('sas:focus', () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+ipcMain.on('sas:attention', (_e, n) => {
+  if (!win) return;
+  unseen += Math.max(1, Math.min(99, Number(n) || 1));
+  if (isMac) app.setBadgeCount(unseen); else app.setBadgeCount && app.setBadgeCount(unseen);
+  if (!win.isFocused()) win.flashFrame(true);
+});
+ipcMain.on('shell:menu', (_e, pos) => appMenu().popup({ window: win, x: pos && pos.x, y: pos && pos.y }));
+ipcMain.handle('sas:version', () => app.getVersion());
+
+function about() {
+  dialog.showMessageBox(win, { type: 'info', title: 'حول البرنامج', icon: path.join(__dirname, 'img', 'logo.png'), message: 'مكتب SAS — أكاديمية سلام الرياضية', detail: `الإصدار ${app.getVersion()}\nالمكتب وبوابة الموظفين على sas-egy.net\nيتحدّث البرنامج تلقائيًا.\n\nتصميم وتطوير Athar`, buttons: ['تم'] });
+}
+async function clearData() {
+  const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['مسح وتسجيل الخروج', 'إلغاء'], defaultId: 1, cancelId: 1, message: 'مسح بيانات البرنامج؟', detail: 'سيتم تسجيل الخروج ومسح البيانات المؤقتة لهذا الجهاز فقط.' });
+  if (r.response === 0) { await session.defaultSession.clearStorageData(); writeJson('last.json', {}); go('office'); }
+}
+function appMenu() {
+  return Menu.buildFromTemplate([
+    { label: 'تحديث الصفحة', accelerator: 'CmdOrCtrl+R', click: () => site && site.webContents.reload() },
+    { label: 'طباعة…', accelerator: 'CmdOrCtrl+P', click: () => site && site.webContents.print() },
+    { type: 'separator' },
+    { label: 'تكبير الخط', accelerator: 'CmdOrCtrl+=', click: () => zoom(0.5) },
+    { label: 'تصغير الخط', accelerator: 'CmdOrCtrl+-', click: () => zoom(-0.5) },
+    { label: 'الحجم الطبيعي', accelerator: 'CmdOrCtrl+0', click: () => zoom(0) },
+    { label: 'ملء الشاشة', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => win && win.setFullScreen(!win.isFullScreen()) },
+    { type: 'separator' },
+    { label: 'التحقق من وجود تحديث', click: () => checkUpdates(true) },
+    { label: 'مسح البيانات وتسجيل الخروج…', click: clearData },
+    { type: 'separator' },
+    { label: 'حول البرنامج', click: about },
+    { label: 'إنهاء', accelerator: isMac ? 'Cmd+Q' : 'Alt+F4', click: () => app.quit() }
+  ]);
+}
+
+// Keyboard shortcuts (work in the title bar and in the office)
+function onKeys(e, input) {
+  if (input.type !== 'keyDown') return;
+  const mod = isMac ? input.meta : input.control; const k = (input.key || '').toLowerCase();
+  let hit = true;
+  if (mod && k === '1') go('office');
+  else if (mod && k === '2') go('portal');
+  else if (mod && k === '3') go('portal/payments');
+  else if (mod && k === '4') go('portal/desk');
+  else if ((mod && k === 'r') || k === 'f5') { if (state.failed) retry(); else site && (input.shift ? site.webContents.reloadIgnoringCache() : site.webContents.reload()); }
+  else if (mod && k === 'p') site && site.webContents.print();
+  else if (mod && (k === '=' || k === '+')) zoom(0.5);
+  else if (mod && k === '-') zoom(-0.5);
+  else if (mod && k === '0') zoom(0);
+  else if ((input.alt && k === 'arrowleft') || (isMac && input.meta && k === '[')) site && site.webContents.navigationHistory.canGoBack() && site.webContents.navigationHistory.goBack();
+  else if ((input.alt && k === 'arrowright') || (isMac && input.meta && k === ']')) site && site.webContents.navigationHistory.canGoForward() && site.webContents.navigationHistory.goForward();
+  else if (!isMac && k === 'f11') win && win.setFullScreen(!win.isFullScreen());
+  else hit = false;
+  if (hit) e.preventDefault();
+}
+
+// macOS needs an app menu for copy / paste and Cmd+Q; Windows uses the title-bar menu
+function buildMenu() {
+  if (!isMac) { Menu.setApplicationMenu(null); return; }
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'SAS Office', submenu: [{ label: 'حول مكتب SAS', click: about }, { label: 'التحقق من وجود تحديث', click: () => checkUpdates(true) }, { type: 'separator' }, { label: 'إخفاء', role: 'hide' }, { label: 'إخفاء الآخرين', role: 'hideOthers' }, { type: 'separator' }, { label: 'إنهاء', role: 'quit' }] },
+    { label: 'تحرير', submenu: [{ label: 'تراجع', role: 'undo' }, { label: 'إعادة', role: 'redo' }, { type: 'separator' }, { label: 'قص', role: 'cut' }, { label: 'نسخ', role: 'copy' }, { label: 'لصق', role: 'paste' }, { label: 'تحديد الكل', role: 'selectAll' }] },
+    { label: 'انتقال', submenu: [{ label: 'المكتب', accelerator: 'Cmd+1', click: () => go('office') }, { label: 'البوابة', accelerator: 'Cmd+2', click: () => go('portal') }, { label: 'شبّاك التحصيل', accelerator: 'Cmd+3', click: () => go('portal/payments') }, { label: 'التسجيل والحضور', accelerator: 'Cmd+4', click: () => go('portal/desk') }] },
+    { label: 'نافذة', role: 'windowMenu' }
+  ]));
+}
+
+// ---------- auto-update (GitHub releases) ----------
+// A new version downloads by itself; a small window shows the progress and then "restart & update".
+// Nothing has to be downloaded or installed by hand, and sign-in and data stay as they are.
+let updater = null;
+function sendUpd() { if (updWin && !updWin.isDestroyed()) updWin.webContents.send('shell:update', { ...upd, current: app.getVersion() }); state.updateReady = upd.ready ? upd.version : ''; pushState(); }
+function showUpdateWindow() {
+  if (!win) return;
+  if (updWin && !updWin.isDestroyed()) { updWin.show(); return sendUpd(); }
+  updWin = new BrowserWindow({
+    parent: win, modal: false, width: 480, height: 360, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    frame: false, transparent: true, show: false, alwaysOnTop: false, skipTaskbar: true, backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+  });
+  updWin.loadFile(path.join(__dirname, 'update.html'));
+  updWin.once('ready-to-show', () => { const b = win.getBounds(); updWin.setPosition(Math.round(b.x + (b.width - 480) / 2), Math.round(b.y + Math.min(160, (b.height - 360) / 2))); updWin.show(); });
+  updWin.on('closed', () => { updWin = null; });
+}
+function checkUpdates(manual) {
+  if (!app.isPackaged) { if (manual) dialog.showMessageBox(win, { message: 'التحديث التلقائي يعمل في النسخة المثبّتة فقط.' }); return; }
+  try {
+    if (!updater) {
+      updater = require('electron-updater').autoUpdater;
+      updater.autoDownload = true; updater.autoInstallOnAppQuit = true; updater.allowDowngrade = false;
+      updater.on('update-available', (info) => { upd.version = info.version; upd.percent = 0; upd.ready = false; upd.error = false; showUpdateWindow(); sendUpd(); });
+      updater.on('download-progress', (p) => { upd.percent = p.percent; sendUpd(); });
+      updater.on('update-downloaded', (info) => { upd.version = info.version; upd.ready = true; upd.percent = 100; showUpdateWindow(); sendUpd(); });
+      updater.on('update-not-available', () => { if (updater._manual) dialog.showMessageBox(win, { type: 'info', message: 'أنت تستخدم أحدث إصدار.', detail: 'الإصدار ' + app.getVersion() }); });
+      updater.on('error', (err) => { if (upd.version && !upd.ready) { upd.error = true; sendUpd(); } if (updater._manual) dialog.showMessageBox(win, { type: 'warning', message: 'تعذّر التحقق من التحديثات الآن.', detail: 'تأكد من الاتصال بالإنترنت وحاول بعد قليل.\n\n' + String((err && err.message) || err || '').slice(0, 300) }); });
+    }
+    updater._manual = manual;
+    if (upd.ready) { showUpdateWindow(); return; }
+    updater.checkForUpdates().catch(() => {});
+  } catch { /* updater unavailable */ }
+}
+
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.whenReady().then(() => {
+  nativeTheme.themeSource = 'dark';
+  // camera for the QR / card scanner at the front desk, notifications for alerts
+  // camera (front-desk scanner), location (attendance check-in), notifications, clipboard
+  const PERMS = ['media', 'geolocation', 'notifications', 'clipboard-sanitized-write', 'clipboard-read', 'fullscreen'];
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(PERMS.includes(perm) && allowed(wc.getURL())));
+  session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => PERMS.includes(perm) && allowed(origin || (wc && wc.getURL()) || ''));
+  buildMenu();
+  createWindow();
+  setTimeout(() => checkUpdates(false), 3000);
+  setInterval(() => checkUpdates(false), 60 * 60 * 1000);
+  setInterval(() => { const on = net.isOnline(); if (on !== state.online && !state.failed) { state.online = on; pushState(); } }, 4000);
+});
+app.on('activate', () => { if (!win) createWindow(); });
+app.on('window-all-closed', () => { if (!isMac) app.quit(); });
