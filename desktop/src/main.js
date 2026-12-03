@@ -9,8 +9,8 @@ const fs = require('fs');
 const DEV = !app.isPackaged && process.env.SAS_SITE; // local testing only
 const SITE = DEV || 'https://sas-egy.net';
 const HOME = SITE + '/#/office';
-const BAR = 46; // title bar
-const FOOT = 28; // status bar
+const BAR = 40; // title bar
+const FOOT = 0;
 const ALLOWED_HOSTS = new Set(['sas-egy.net', 'www.sas-egy.net', 'lkphjkzvmkvoffszgpmh.supabase.co', 'accounts.google.com']);
 const STAFF_ROUTES = new Set(['office', 'portal', 'login', 'reset']);
 const isMac = process.platform === 'darwin';
@@ -125,27 +125,17 @@ a.o-site-link[href="#/"], a.p-site-link[href="#/"], .mobile-dash-nav a[href="#/"
 .pal-card .btn.full:hover { filter: brightness(1.06); }
 .pal-card .p-forgot-link { display: none; }
 #app > main.p-applogin { zoom: 1 !important; }
-/* 2.0: the office inside the app — the title bar already has the bell, account and language, and the app is always dark */
-.o-top .o-bell, .o-top .o-lang, .o-top .o-me, .sas-mode { display: none !important; }
-.ofc { --o-radius: 14px; }
-.o-side { background: #0e1512 !important; border-inline-end: 1px solid rgba(255,255,255,.06) !important; }
-.o-nav-i { border-radius: 9px !important; font-weight: 600 !important; }
-.o-nav-i.on { background: linear-gradient(90deg, rgba(214,178,90,0), rgba(214,178,90,.14)) !important; box-shadow: inset -2px 0 0 #d6b25a !important; color: #f0e6c8 !important; }
-[dir="ltr"] .o-nav-i.on { background: linear-gradient(270deg, rgba(214,178,90,0), rgba(214,178,90,.14)) !important; box-shadow: inset 2px 0 0 #d6b25a !important; }
-.o-card, .o-stat, .dash-card { border-radius: 14px !important; }
-.o-view { background: radial-gradient(900px 420px at 85% -10%, rgba(214,178,90,.06), transparent 60%) !important; }
-
 `;
 
 function createWindow() {
   const st = readJson('window-state.json', { width: 1440, height: 900, maximized: true });
   win = new BrowserWindow({
     x: st.x, y: st.y, width: st.width || 1440, height: st.height || 900, minWidth: 1024, minHeight: 680,
-    title: 'مكتب SAS', backgroundColor: '#0a0f0d', show: false,
+    title: 'مكتب SAS', backgroundColor: '#131916', show: false,
     icon: path.join(__dirname, '..', 'build', isWin ? 'icon.ico' : 'icon.png'),
     titleBarStyle: 'hidden',
-    ...(isWin ? { titleBarOverlay: { color: '#0b100e', symbolColor: '#c9d3cc', height: BAR - 1 } } : {}),
-    ...(isMac ? { trafficLightPosition: { x: 16, y: 16 } } : {}),
+    ...(isWin ? { titleBarOverlay: { color: '#0d1310', symbolColor: '#c5d2c9', height: BAR - 1 } } : {}),
+    ...(isMac ? { trafficLightPosition: { x: 14, y: 13 } } : {}),
     webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
   });
   if (!isMac) win.setMenuBarVisibility(false);
@@ -161,7 +151,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 
   // ----- the office view -----
-  site = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false } });
+  site = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
   site.setBackgroundColor('#131916');
   const wc = site.webContents;
   wc.on('before-input-event', onKeys);
@@ -289,7 +279,6 @@ function appMenu() {
   return Menu.buildFromTemplate([
     ...(u ? [{ label: u.name, enabled: false }, { label: u.email + (u.branch ? ' · ' + u.branch : ''), enabled: false }, { type: 'separator' }] : []),
     { label: L('بحث سريع', 'Quick search'), accelerator: 'CmdOrCtrl+K', click: () => openOverlay('palette') },
-    { label: L('الإشعارات', 'Notifications'), click: () => openOverlay('notes') },
     { type: 'separator' },
     { label: L('المكتب', 'Office'), accelerator: 'CmdOrCtrl+1', click: () => go('office') },
     { label: L('البوابة', 'Portal'), accelerator: 'CmdOrCtrl+2', click: () => go('portal') },
