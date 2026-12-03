@@ -4,8 +4,12 @@ contextBridge.exposeInMainWorld('sasDesktop', {
   isDesktop: true, platform: process.platform,
   version: () => ipcRenderer.invoke('sas:version'),
   focus: () => ipcRenderer.send('sas:focus'),                       // bring the window forward (notification clicked)
-  attention: (n) => ipcRenderer.send('sas:attention', Number(n) || 1) // flash the taskbar / dock badge for new notifications
+  attention: (n) => ipcRenderer.send('sas:attention', Number(n) || 1), // flash the taskbar / dock badge for new notifications
+  setUser: (u) => ipcRenderer.send('sas:user', u || null), // who is signed in (title bar & status bar)
+  setNotices: (n) => ipcRenderer.send('sas:notices', n || {}) // unread count and latest notices (notification centre)
 });
+// the app is always dark
+try { if (localStorage.getItem('sas-mode') === 'day') localStorage.setItem('sas-mode', 'night'); } catch (e) { /* ignore */ }
 const mark = () => document.documentElement && document.documentElement.classList.add('sas-desktop');
 mark(); document.addEventListener('DOMContentLoaded', mark);
 // tell the app which language the office is shown in, so the title bar, menus and update window follow it

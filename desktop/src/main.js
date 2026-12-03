@@ -1,6 +1,7 @@
-// SAS Office — desktop app for the academy office & staff portal (Windows / macOS).
-// The window is the app's own shell (title bar with sections, splash, offline screen) and the live office
-// is shown inside it, so staff always get the latest version. Public website pages open in the normal browser.
+// SAS Office 2.0 — desktop app for the academy office & staff portal (Windows / macOS).
+// The window is the app's own shell (title bar with quick search, notification centre and account menu, a status bar,
+// splash and offline screens). The live office is shown inside it, so staff always get the latest version.
+// Public website pages open in the normal browser.
 const { app, BrowserWindow, WebContentsView, Menu, shell, session, ipcMain, dialog, nativeTheme, clipboard, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -8,7 +9,8 @@ const fs = require('fs');
 const DEV = !app.isPackaged && process.env.SAS_SITE; // local testing only
 const SITE = DEV || 'https://sas-egy.net';
 const HOME = SITE + '/#/office';
-const BAR = 40;
+const BAR = 46; // title bar
+const FOOT = 28; // status bar
 const ALLOWED_HOSTS = new Set(['sas-egy.net', 'www.sas-egy.net', 'lkphjkzvmkvoffszgpmh.supabase.co', 'accounts.google.com']);
 const STAFF_ROUTES = new Set(['office', 'portal', 'login', 'reset']);
 const isMac = process.platform === 'darwin';
@@ -34,9 +36,10 @@ const sectionOf = (url) => {
   return '';
 };
 
-let win = null, site = null, updWin = null, unseen = 0;
-const upd = { version: '', percent: 0, ready: false, error: false };
-const state = { ready: false, failed: false, loading: true, online: true, slow: false, updateReady: '', fullscreen: false, lastUrl: '', title: '', lang: 'ar' };
+let win = null, site = null, overlay = null, overlayOn = '', updWin = null, unseen = 0;
+const upd = { version: '', percent: 0, ready: false, error: false, notes: '' };
+const state = { ready: false, failed: false, loading: true, online: true, slow: false, updateReady: '', fullscreen: false, lastUrl: '', title: '', lang: 'ar', user: null, unread: 0, synced: 0 };
+let notes = { unread: 0, items: [] };
 // the app speaks the office language (Arabic / English), like the website
 const L = (ar, en) => (state.lang === 'en' ? en : ar);
 { const saved = readJson('prefs.json', {}); if (saved.lang === 'en') state.lang = 'en'; }
@@ -45,7 +48,7 @@ function pushState() {
   if (!win || win.isDestroyed()) return;
   const wc = site && site.webContents; const h = wc && wc.navigationHistory;
   win.webContents.send('shell:state', {
-    ...state, version: app.getVersion(), section: wc ? sectionOf(wc.getURL()) : '',
+    ...state, overlay: overlayOn, version: app.getVersion(), section: wc ? sectionOf(wc.getURL()) : '',
     canBack: !!(h && h.canGoBack()), canForward: !!(h && h.canGoForward())
   });
 }
@@ -53,7 +56,8 @@ function pushState() {
 function layout() {
   if (!win || !site) return;
   const [w, h] = win.getContentSize();
-  site.setBounds({ x: 0, y: BAR, width: w, height: Math.max(0, h - BAR) });
+  site.setBounds({ x: 0, y: BAR, width: w, height: Math.max(0, h - BAR - FOOT) });
+  if (overlay) overlay.setBounds({ x: 0, y: BAR, width: w, height: Math.max(0, h - BAR) });
 }
 let attached = false;
 function showSite(on) {
@@ -61,6 +65,31 @@ function showSite(on) {
   if (on) { win.contentView.addChildView(site); layout(); site.webContents.focus(); } else win.contentView.removeChildView(site);
   attached = on;
 }
+
+// ---------- quick search (Ctrl+K) and notification centre: a transparent layer above the office ----------
+function openOverlay(mode) {
+  if (!win || !state.ready || state.failed) return;
+  if (overlayOn === mode) return closeOverlay();
+  if (!overlay) {
+    overlay = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
+    overlay.setBackgroundColor('#00000000');
+    overlay.webContents.loadFile(path.join(__dirname, 'overlay.html'));
+    overlay.webContents.on('before-input-event', onKeys);
+  }
+  if (!overlayOn) win.contentView.addChildView(overlay);
+  overlayOn = mode; layout();
+  const send = () => { overlay.webContents.send('shell:overlay', { mode, lang: state.lang, notes, user: state.user }); overlay.webContents.focus(); };
+  if (overlay.webContents.isLoading()) overlay.webContents.once('did-finish-load', send); else send();
+  pushState();
+}
+function closeOverlay() {
+  if (!overlay || !overlayOn) return;
+  win.contentView.removeChildView(overlay); overlayOn = '';
+  overlay.webContents.send('shell:overlay', { mode: '', lang: state.lang });
+  if (site) site.webContents.focus();
+  pushState();
+}
+const siteJs = (code) => (site ? site.webContents.executeJavaScript(code).catch(() => null) : Promise.resolve(null));
 
 // The office inside the app: hide website-only parts (public header/footer, chat bubble, "download the app" prompts)
 const SITE_CSS = `
@@ -96,6 +125,15 @@ a.o-site-link[href="#/"], a.p-site-link[href="#/"], .mobile-dash-nav a[href="#/"
 .pal-card .btn.full:hover { filter: brightness(1.06); }
 .pal-card .p-forgot-link { display: none; }
 #app > main.p-applogin { zoom: 1 !important; }
+/* 2.0: the office inside the app — the title bar already has the bell, account and language, and the app is always dark */
+.o-top .o-bell, .o-top .o-lang, .o-top .o-me, .sas-mode { display: none !important; }
+.ofc { --o-radius: 14px; }
+.o-side { background: #0e1512 !important; border-inline-end: 1px solid rgba(255,255,255,.06) !important; }
+.o-nav-i { border-radius: 9px !important; font-weight: 600 !important; }
+.o-nav-i.on { background: linear-gradient(90deg, rgba(214,178,90,0), rgba(214,178,90,.14)) !important; box-shadow: inset -2px 0 0 #d6b25a !important; color: #f0e6c8 !important; }
+[dir="ltr"] .o-nav-i.on { background: linear-gradient(270deg, rgba(214,178,90,0), rgba(214,178,90,.14)) !important; box-shadow: inset 2px 0 0 #d6b25a !important; }
+.o-card, .o-stat, .dash-card { border-radius: 14px !important; }
+.o-view { background: radial-gradient(900px 420px at 85% -10%, rgba(214,178,90,.06), transparent 60%) !important; }
 
 `;
 
@@ -103,11 +141,11 @@ function createWindow() {
   const st = readJson('window-state.json', { width: 1440, height: 900, maximized: true });
   win = new BrowserWindow({
     x: st.x, y: st.y, width: st.width || 1440, height: st.height || 900, minWidth: 1024, minHeight: 680,
-    title: 'مكتب SAS', backgroundColor: '#0d1411', show: false,
+    title: 'مكتب SAS', backgroundColor: '#0a0f0d', show: false,
     icon: path.join(__dirname, '..', 'build', isWin ? 'icon.ico' : 'icon.png'),
     titleBarStyle: 'hidden',
-    ...(isWin ? { titleBarOverlay: { color: '#0d1310', symbolColor: '#c9d3cc', height: BAR - 1 } } : {}),
-    ...(isMac ? { trafficLightPosition: { x: 14, y: 13 } } : {}),
+    ...(isWin ? { titleBarOverlay: { color: '#0b100e', symbolColor: '#c9d3cc', height: BAR - 1 } } : {}),
+    ...(isMac ? { trafficLightPosition: { x: 16, y: 16 } } : {}),
     webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
   });
   if (!isMac) win.setMenuBarVisibility(false);
@@ -123,7 +161,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 
   // ----- the office view -----
-  site = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
+  site = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false } });
   site.setBackgroundColor('#131916');
   const wc = site.webContents;
   wc.on('before-input-event', onKeys);
@@ -176,8 +214,12 @@ function createWindow() {
   const last = readJson('last.json', {}).url;
   state.lastUrl = last && last.startsWith(SITE + '/#/') && /#\/(office|portal)/.test(last) ? last : HOME;
   setTimeout(() => { if (!state.ready && !state.failed) { state.slow = true; pushState(); } }, 9000);
-  // always start from the newest version of the office (old copies of pages and styles are dropped)
-  session.defaultSession.clearCache().catch(() => {}).finally(() => wc.loadURL(state.lastUrl));
+  // Fast start: keep the office's files on this computer (they are versioned, so updates still arrive at once);
+  // the page itself is always asked fresh, and old copies are dropped once after the app is updated.
+  const prefs = readJson('prefs.json', {});
+  const start = () => wc.loadURL(state.lastUrl, { extraHeaders: 'Cache-Control: no-cache\nPragma: no-cache\n' });
+  if (prefs.cacheVer !== app.getVersion()) session.defaultSession.clearCache().catch(() => {}).finally(() => { writeJson('prefs.json', { ...readJson('prefs.json', {}), cacheVer: app.getVersion() }); start(); });
+  else start();
 }
 
 // ---------- title-bar actions ----------
@@ -201,6 +243,29 @@ ipcMain.on('sas:attention', (_e, n) => {
   if (!win.isFocused()) win.flashFrame(true);
 });
 ipcMain.on('shell:menu', (_e, pos) => appMenu().popup({ window: win, x: pos && pos.x, y: pos && pos.y }));
+ipcMain.on('shell:palette', () => openOverlay('palette'));
+ipcMain.on('shell:bell', () => openOverlay('notes'));
+ipcMain.on('shell:ov-close', closeOverlay);
+ipcMain.handle('shell:ov-search', (_e, q) => siteJs(`window.__sasDesk ? window.__sasDesk.search(${JSON.stringify(String(q || '').slice(0, 60))}) : {players:[],pages:[]}`));
+ipcMain.on('shell:ov-run', (_e, a) => {
+  if (!a || typeof a !== 'object') return;
+  closeOverlay();
+  const href = String(a.href || '');
+  if (a.kind === 'page' && /^#\/(office|portal)/.test(href)) siteJs(`location.hash = ${JSON.stringify(href)}`);
+  else if (a.kind === 'player') siteJs(`window.__sasDesk && window.__sasDesk.player(${JSON.stringify(String(a.id || ''))}, ${JSON.stringify(String(a.how || 'open'))}, ${JSON.stringify(String(a.barcode || ''))}, ${JSON.stringify(String(a.name || ''))})`);
+  else if (a.kind === 'note') { siteJs(`window.__sasDesk && window.__sasDesk.markRead(${JSON.stringify(String(a.id || ''))})`); siteJs(`location.hash = location.hash.indexOf('#/portal') === 0 ? '#/portal/inbox' : '#/office'`); }
+});
+ipcMain.on('shell:ov-read', (_e, id) => siteJs(`window.__sasDesk && window.__sasDesk.markRead(${JSON.stringify(String(id || 'all'))})`));
+ipcMain.on('sas:user', (_e, u) => {
+  state.user = u && typeof u === 'object' ? { name: String(u.name || '').slice(0, 80), email: String(u.email || '').slice(0, 120), branch: String(u.branch || '').slice(0, 60), initial: String(u.initial || '').slice(0, 2) } : null;
+  pushState();
+});
+ipcMain.on('sas:notices', (_e, n) => {
+  const items = Array.isArray(n && n.items) ? n.items.slice(0, 30).map((x) => ({ id: String(x.id || ''), title: String(x.title || '').slice(0, 160), body: String(x.body || '').slice(0, 400), at: String(x.created_at || ''), read: !!x.read_at })) : [];
+  notes = { unread: Math.max(0, Number(n && n.unread) || 0), items }; state.unread = notes.unread; state.synced = Date.now();
+  if (overlay && overlayOn === 'notes') overlay.webContents.send('shell:overlay', { mode: 'notes', lang: state.lang, notes, user: state.user });
+  pushState();
+});
 ipcMain.handle('sas:version', () => app.getVersion());
 ipcMain.on('sas:lang', (_e, lg) => {
   const v = lg === 'en' ? 'en' : 'ar'; if (v === state.lang) return;
@@ -220,7 +285,12 @@ function toggleLang() {
   site.webContents.executeJavaScript(`(function(){var b=document.querySelector('[data-action="lang"]');if(b){b.click();return 1}try{localStorage.setItem('sas-lang',${JSON.stringify(state.lang === 'en' ? 'ar' : 'en')})}catch(e){}location.reload();return 0})()`).catch(() => {});
 }
 function appMenu() {
+  const u = state.user;
   return Menu.buildFromTemplate([
+    ...(u ? [{ label: u.name, enabled: false }, { label: u.email + (u.branch ? ' · ' + u.branch : ''), enabled: false }, { type: 'separator' }] : []),
+    { label: L('بحث سريع', 'Quick search'), accelerator: 'CmdOrCtrl+K', click: () => openOverlay('palette') },
+    { label: L('الإشعارات', 'Notifications'), click: () => openOverlay('notes') },
+    { type: 'separator' },
     { label: L('المكتب', 'Office'), accelerator: 'CmdOrCtrl+1', click: () => go('office') },
     { label: L('البوابة', 'Portal'), accelerator: 'CmdOrCtrl+2', click: () => go('portal') },
     { label: L('شبّاك التحصيل', 'Cash desk'), accelerator: 'CmdOrCtrl+3', click: () => go('portal/payments') },
@@ -240,6 +310,7 @@ function appMenu() {
     { label: L('مسح البيانات وتسجيل الخروج…', 'Clear data & sign out…'), click: clearData },
     { label: L('حول البرنامج', 'About SAS Office'), click: about },
     { type: 'separator' },
+    ...(u ? [{ label: L('تسجيل الخروج', 'Sign out'), click: () => siteJs(`(function(){var b=document.querySelector('[data-o="signout"],[data-p="signout"]');if(b){b.click();return 1}return 0})()`) }] : []),
     { label: L('إنهاء', 'Quit'), accelerator: isMac ? 'Cmd+Q' : 'Alt+F4', click: () => app.quit() }
   ]);
 }
@@ -249,7 +320,9 @@ function onKeys(e, input) {
   if (input.type !== 'keyDown') return;
   const mod = isMac ? input.meta : input.control; const k = (input.key || '').toLowerCase();
   let hit = true;
-  if (mod && k === '1') go('office');
+  if (mod && k === 'k') openOverlay('palette');
+  else if (k === 'escape' && overlayOn) closeOverlay();
+  else if (mod && k === '1') go('office');
   else if (mod && k === '2') go('portal');
   else if (mod && k === '3') go('portal/payments');
   else if (mod && k === '4') go('portal/desk');
@@ -280,17 +353,19 @@ function buildMenu() {
 // A new version downloads by itself; a small window shows the progress and then "restart & update".
 // Nothing has to be downloaded or installed by hand, and sign-in and data stay as they are.
 let updater = null;
+// release notes (GitHub release text) as plain lines for the update window
+const notesText = (n) => { const t = Array.isArray(n) ? n.map((x) => x.note || '').join('\n') : String(n || ''); return t.replace(/<[^>]+>/g, '\n').split('\n').map((x) => x.replace(/^[-*•\s]+/, '').trim()).filter(Boolean).slice(0, 6).join('\n'); };
 function sendUpd() { if (updWin && !updWin.isDestroyed()) updWin.webContents.send('shell:update', { ...upd, current: app.getVersion(), lang: state.lang }); state.updateReady = upd.ready ? upd.version : ''; pushState(); }
 function showUpdateWindow() {
   if (!win) return;
   if (updWin && !updWin.isDestroyed()) { updWin.show(); return sendUpd(); }
   updWin = new BrowserWindow({
-    parent: win, modal: false, width: 480, height: 360, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    parent: win, modal: false, width: 580, height: 520, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     frame: false, transparent: true, show: false, alwaysOnTop: false, skipTaskbar: true, backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'shell-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   });
   updWin.loadFile(path.join(__dirname, 'update.html'));
-  updWin.once('ready-to-show', () => { const b = win.getBounds(); updWin.setPosition(Math.round(b.x + (b.width - 480) / 2), Math.round(b.y + Math.min(160, (b.height - 360) / 2))); updWin.show(); });
+  updWin.once('ready-to-show', () => { const b = win.getBounds(); updWin.setPosition(Math.round(b.x + (b.width - 580) / 2), Math.round(b.y + Math.min(140, (b.height - 520) / 2))); updWin.show(); });
   updWin.on('closed', () => { updWin = null; });
 }
 function checkUpdates(manual) {
@@ -299,9 +374,9 @@ function checkUpdates(manual) {
     if (!updater) {
       updater = require('electron-updater').autoUpdater;
       updater.autoDownload = true; updater.autoInstallOnAppQuit = true; updater.allowDowngrade = false;
-      updater.on('update-available', (info) => { upd.version = info.version; upd.percent = 0; upd.ready = false; upd.error = false; showUpdateWindow(); sendUpd(); });
+      updater.on('update-available', (info) => { upd.notes = notesText(info.releaseNotes); upd.version = info.version; upd.percent = 0; upd.ready = false; upd.error = false; showUpdateWindow(); sendUpd(); });
       updater.on('download-progress', (p) => { upd.percent = p.percent; sendUpd(); });
-      updater.on('update-downloaded', (info) => { upd.version = info.version; upd.ready = true; upd.percent = 100; showUpdateWindow(); sendUpd(); });
+      updater.on('update-downloaded', (info) => { upd.notes = upd.notes || notesText(info.releaseNotes); upd.version = info.version; upd.ready = true; upd.percent = 100; showUpdateWindow(); sendUpd(); });
       updater.on('update-not-available', () => { if (updater._manual) dialog.showMessageBox(win, { type: 'info', message: L('أنت تستخدم أحدث إصدار.', 'You have the latest version.'), detail: L('الإصدار ', 'Version ') + app.getVersion() }); });
       updater.on('error', (err) => { if (upd.version && !upd.ready) { upd.error = true; sendUpd(); } if (updater._manual) dialog.showMessageBox(win, { type: 'warning', message: L('تعذّر التحقق من التحديثات الآن.', 'Could not check for updates right now.'), detail: L('تأكد من الاتصال بالإنترنت وحاول بعد قليل.', 'Check your internet connection and try again shortly.') + '\n\n' + String((err && err.message) || err || '').slice(0, 300) }); });
     }
@@ -319,6 +394,8 @@ app.whenReady().then(() => {
   const PERMS = ['media', 'geolocation', 'notifications', 'clipboard-sanitized-write', 'clipboard-read', 'fullscreen'];
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(PERMS.includes(perm) && allowed(wc.getURL())));
   session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => PERMS.includes(perm) && allowed(origin || (wc && wc.getURL()) || ''));
+  // open the connections to the office and its database while the window is drawing
+  if (!DEV) ['https://sas-egy.net', 'https://lkphjkzvmkvoffszgpmh.supabase.co'].forEach((url) => { try { session.defaultSession.preconnect({ url, numSockets: 2 }); } catch { /* ignore */ } });
   buildMenu();
   createWindow();
   setTimeout(() => checkUpdates(false), 3000);

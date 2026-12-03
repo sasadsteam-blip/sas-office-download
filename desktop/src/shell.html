@@ -8,32 +8,28 @@
 </head>
 <body>
 <header id="bar">
-  <div class="brand"><img src="img/logo.png" alt="" width="20" height="20"><b>مكتب SAS</b></div>
-  <div class="nav">
-    <button type="button" class="ic" id="back" title="رجوع (Alt+←)" aria-label="رجوع"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
-    <button type="button" class="ic" id="fwd" title="تقدّم (Alt+→)" aria-label="تقدّم"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-    <button type="button" class="ic" id="reload" title="تحديث الصفحة (Ctrl+R)" aria-label="تحديث"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+  <div class="brand"><span class="badge"><img src="img/logo.png" alt="" width="26" height="26"></span><b id="brand">مكتب SAS</b><span class="ver" id="vpill">2.0</span></div>
+  <div class="mid">
+    <button type="button" id="search" class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span id="search-l">ابحث عن لاعب، صفحة، أو إجراء…</span><kbd>Ctrl K</kbd></button>
   </div>
-  <div class="title" id="title">مكتب SAS</div>
   <div class="tools">
-    <button type="button" id="upd" class="upd" hidden title="تم تنزيل إصدار جديد — اضغط للتحديث"><i></i><span>تحديث جاهز</span></button>
-    <div class="seg" role="tablist" aria-label="القسم">
-      <button type="button" data-go="office" data-key="office" title="المكتب — Ctrl+1">المكتب</button>
-      <button type="button" data-go="portal" data-key="portal" title="البوابة — Ctrl+2">البوابة</button>
-    </div>
-    <span id="net" class="net" title="متصل بالإنترنت"></span>
-    <button type="button" class="ic" id="menu" title="القائمة" aria-label="القائمة"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <button type="button" id="upd" class="upd" hidden><i></i><span>تحديث جاهز</span></button>
+    <span id="net" class="net"><i></i><em>متصل</em></span>
+    <button type="button" class="ic" id="reload" title="تحديث الصفحة (Ctrl+R)" aria-label="تحديث الصفحة"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+    <button type="button" class="ic bell" id="bell" aria-label="الإشعارات"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><b id="count" hidden>0</b></button>
+    <button type="button" class="me" id="menu" aria-label="الحساب والقائمة"><span class="av" id="av">S</span><span class="nm" id="nm"></span><svg viewBox="0 0 24 24" class="chev"><path d="m6 9 6 6 6-6"/></svg></button>
   </div>
   <div id="progress"><i></i></div>
 </header>
 
 <main id="stage">
   <section id="splash" class="panel">
-    <div class="ring"><img src="img/logo.png" alt="" width="96" height="96"></div>
+    <div class="ring"><span class="spin"></span><span class="glow"></span><img src="img/logo.png" alt="" width="104" height="104"></div>
     <h1>مكتب SAS</h1>
     <p>أكاديمية سلام الرياضية — المكتب وبوابة الموظفين</p>
     <div class="loader"><i></i></div>
-    <small id="splash-note">جارٍ تجهيز مكتبك…</small>
+    <span class="st" id="splash-note"><i></i><em>جارٍ تجهيز مكتبك…</em></span>
+    <small id="splash-who"></small>
   </section>
   <section id="offline" class="panel" hidden>
     <div class="off-ico"><svg viewBox="0 0 24 24"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M9.5 5.3A15 15 0 0 1 22 8.8M5 12.5a10 10 0 0 1 3.2-2M12 9.5a10 10 0 0 1 7 3M8.5 16a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/></svg></div>
@@ -42,8 +38,17 @@
     <button type="button" id="retry" class="btn">إعادة المحاولة</button>
     <small id="retry-note"></small>
   </section>
+  <footer id="brandline"><span id="ver"></span><span>·</span><span>SALAM ACADEMY SPORTS</span></footer>
 </main>
-<footer id="ver"></footer>
+
+<footer id="status">
+  <span class="s-net"><i></i><em id="s-net">متصل بالخادم</em></span>
+  <span id="s-sync"></span>
+  <span id="s-branch"></span>
+  <span class="s-sp"></span>
+  <span id="s-hint">Ctrl+K للبحث</span>
+  <span id="s-ver"></span>
+</footer>
 <script src="shell.js"></script>
 </body>
 </html>

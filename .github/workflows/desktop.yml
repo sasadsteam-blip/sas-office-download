@@ -44,7 +44,9 @@ jobs:
       - name: Publish to the GitHub release
         run: |
           VER=$(node -p "require('./package.json').version")
-          gh release view "v$VER" >/dev/null 2>&1 || gh release create "v$VER" --title "SAS Office $VER" --notes "برنامج مكتب SAS للكمبيوتر — الإصدار $VER" || true
+          NOTES=RELEASE_NOTES.md; [ -f "$NOTES" ] || { echo "برنامج مكتب SAS للكمبيوتر — الإصدار $VER" > /tmp/n.md; NOTES=/tmp/n.md; }
+          gh release view "v$VER" >/dev/null 2>&1 || gh release create "v$VER" --title "SAS Office $VER" --notes-file "$NOTES" || true
+          gh release edit "v$VER" --notes-file "$NOTES" || true
           shopt -s nullglob
           FILES=(dist/*.exe dist/*.dmg dist/*.zip dist/latest*.yml dist/*.blockmap)
           gh release upload "v$VER" "${FILES[@]}" --clobber

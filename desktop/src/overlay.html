@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'">
+<title>SAS Office</title>
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="overlay.css">
+</head>
+<body class="ov">
+<div id="scrim"></div>
+
+<section id="palette" class="pal" role="dialog" aria-modal="true" aria-labelledby="pal-q" hidden>
+  <label class="pal-in">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="pal-q" type="search" autocomplete="off" spellcheck="false">
+    <kbd>Esc</kbd>
+  </label>
+  <div id="pal-list" class="pal-list" role="listbox"></div>
+  <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> <em id="f-nav"></em></span><span><kbd>Enter</kbd> <em id="f-open"></em></span><span class="sp"></span><em id="f-note"></em></div>
+</section>
+
+<aside id="notes" class="nc" role="dialog" aria-modal="true" aria-labelledby="nc-h" hidden>
+  <div class="nc-head"><h2 id="nc-h"></h2><button type="button" id="nc-all" class="lnk"></button><button type="button" id="nc-x" class="ic" aria-label="close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="nc-tabs" role="tablist"><button type="button" data-f="all" class="on"></button><button type="button" data-f="unread"></button></div>
+  <div id="nc-list" class="nc-list"></div>
+  <div class="nc-foot"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg><span id="nc-foot"></span></div>
+</aside>
+<script src="overlay.js"></script>
+</body>
+</html>

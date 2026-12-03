@@ -3,21 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'">
-<title>تحديث مكتب SAS</title>
+<title>SAS Office</title>
 <link rel="stylesheet" href="shell.css">
 <link rel="stylesheet" href="update.css">
 </head>
 <body class="upd-page">
   <div class="u-card">
-    <div class="u-top"><img src="img/logo.png" alt="" width="54" height="54"><div><small>مكتب SAS</small><h1 id="u-title">يوجد إصدار جديد</h1></div></div>
-    <p id="u-text">جارٍ تنزيل الإصدار الجديد في الخلفية. يمكنك متابعة عملك.</p>
-    <div class="u-bar"><i id="u-fill"></i></div>
-    <div class="u-meta"><span id="u-ver"></span><span id="u-pct">0%</span></div>
-    <div class="u-actions">
-      <button type="button" class="btn" id="u-install" hidden>إعادة التشغيل والتحديث الآن</button>
-      <button type="button" class="u-later" id="u-later">لاحقًا</button>
+    <div class="u-top">
+      <img src="img/logo.png" alt="" width="56" height="56">
+      <div class="u-h"><small id="u-kicker"></small><h1 id="u-title"></h1></div>
+      <span class="u-vv" id="u-vv"></span>
     </div>
-    <small class="u-note" id="u-note">التحديث لا يحتاج تحميل البرنامج من جديد، وبياناتك وتسجيل دخولك يبقيان كما هما.</small>
+    <p id="u-text"></p>
+    <div class="u-bar"><i id="u-fill"></i></div>
+    <div class="u-meta"><span id="u-pct">0%</span></div>
+    <div class="u-new"><b id="u-new-h"></b><ul id="u-list"></ul></div>
+    <div class="u-actions">
+      <button type="button" class="btn" id="u-install" hidden></button>
+      <button type="button" class="u-later" id="u-later"></button>
+    </div>
+    <small class="u-note" id="u-note"></small>
   </div>
 <script src="update.js"></script>
 </body>
