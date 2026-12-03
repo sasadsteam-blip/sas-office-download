@@ -2,7 +2,7 @@
 // The window is the app's own shell (title bar with quick search, notification centre and account menu, a status bar,
 // splash and offline screens). The live office is shown inside it, so staff always get the latest version.
 // Public website pages open in the normal browser.
-const { app, BrowserWindow, WebContentsView, Menu, shell, session, ipcMain, dialog, nativeTheme, clipboard, net } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Tray, Notification, nativeImage, shell, session, ipcMain, dialog, nativeTheme, clipboard, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -36,7 +36,9 @@ const sectionOf = (url) => {
   return '';
 };
 
-let win = null, site = null, overlay = null, overlayOn = '', updWin = null, unseen = 0;
+let win = null, site = null, overlay = null, overlayOn = '', updWin = null, unseen = 0, tray = null;
+// started by Windows / macOS at sign-in: stay in the tray (notifications keep working) until the person opens the app
+const startHidden = process.argv.includes('--hidden') || (isMac && app.getLoginItemSettings().wasOpenedAsHidden);
 const upd = { version: '', percent: 0, ready: false, error: false, notes: '' };
 const state = { ready: false, failed: false, loading: true, online: true, slow: false, updateReady: '', fullscreen: false, lastUrl: '', title: '', lang: 'ar', user: null, unread: 0, synced: 0 };
 let notes = { unread: 0, items: [] };
@@ -141,9 +143,15 @@ function createWindow() {
   if (!isMac) win.setMenuBarVisibility(false);
   if (st.maximized) win.maximize();
   win.loadFile(path.join(__dirname, 'shell.html'));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (!startHidden) win.show(); });
   const save = () => { try { if (!win.isFullScreen()) writeJson('window-state.json', { ...win.getNormalBounds(), maximized: win.isMaximized() }); } catch { /* ignore */ } };
   ['resize', 'move', 'close'].forEach((ev) => win.on(ev, save));
+  // closing the window keeps the app running in the background (tray), so alerts still arrive; Quit ends it
+  win.on('close', (e) => {
+    if (app.isQuitting || !prefsGet().background) return;
+    e.preventDefault(); win.hide();
+    if (!prefsGet().trayTold) { prefsSet({ trayTold: true }); notify(L('مكتب SAS يعمل في الخلفية', 'SAS Office is still running'), L('ستصلك التنبيهات هنا. افتحه من أيقونته بجوار الساعة، وللإغلاق الكامل اختر «إنهاء».', 'Alerts will still reach you. Open it from its icon by the clock; choose Quit to close it completely.')); }
+  });
   ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, () => { state.fullscreen = win.isFullScreen(); layout(); pushState(); }));
   win.on('closed', () => { win = null; site = null; attached = false; });
   win.on('focus', () => { unseen = 0; win.flashFrame(false); try { app.setBadgeCount(0); } catch { /* ignore */ } });
@@ -225,12 +233,13 @@ ipcMain.on('shell:retry', retry);
 ipcMain.on('shell:install-update', () => { if (updater && upd.ready) { app.isQuitting = true; setImmediate(() => updater.quitAndInstall(true, true)); } });
 ipcMain.on('shell:update-later', () => { if (updWin && !updWin.isDestroyed()) updWin.close(); });
 ipcMain.on('shell:update-ready-ui', () => sendUpd());
-ipcMain.on('sas:focus', () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+ipcMain.on('sas:focus', showWin);
 ipcMain.on('sas:attention', (_e, n) => {
   if (!win) return;
   unseen += Math.max(1, Math.min(99, Number(n) || 1));
   if (isMac) app.setBadgeCount(unseen); else app.setBadgeCount && app.setBadgeCount(unseen);
   if (!win.isFocused()) win.flashFrame(true);
+  if (tray) tray.setToolTip(L('مكتب SAS — ', 'SAS Office — ') + unseen + L(' إشعار جديد', ' new'));
 });
 ipcMain.on('shell:menu', (_e, pos) => appMenu().popup({ window: win, x: pos && pos.x, y: pos && pos.y }));
 ipcMain.on('shell:palette', () => openOverlay('palette'));
@@ -259,7 +268,7 @@ ipcMain.on('sas:notices', (_e, n) => {
 ipcMain.handle('sas:version', () => app.getVersion());
 ipcMain.on('sas:lang', (_e, lg) => {
   const v = lg === 'en' ? 'en' : 'ar'; if (v === state.lang) return;
-  state.lang = v; writeJson('prefs.json', { lang: v }); buildMenu(); pushState(); sendUpd();
+  state.lang = v; prefsSet({ lang: v }); buildMenu(); pushState(); sendUpd();
 });
 
 function about() {
@@ -300,7 +309,11 @@ function appMenu() {
     { label: L('حول البرنامج', 'About SAS Office'), click: about },
     { type: 'separator' },
     ...(u ? [{ label: L('تسجيل الخروج', 'Sign out'), click: () => siteJs(`(function(){var b=document.querySelector('[data-o="signout"],[data-p="signout"]');if(b){b.click();return 1}return 0})()`) }] : []),
-    { label: L('إنهاء', 'Quit'), accelerator: isMac ? 'Cmd+Q' : 'Alt+F4', click: () => app.quit() }
+    { label: L('يعمل عند تشغيل الجهاز', 'Start with the computer'), type: 'checkbox', checked: prefsGet().autostart, click: (m) => setAutostart(m.checked) },
+    { label: L('يبقى يعمل في الخلفية عند الإغلاق', 'Keep running when closed'), type: 'checkbox', checked: prefsGet().background, click: (m) => prefsSet({ background: m.checked }) },
+    { label: L('تجربة التنبيه', 'Test an alert'), click: testAlert },
+    { type: 'separator' },
+    { label: L('إنهاء', 'Quit'), accelerator: isMac ? 'Cmd+Q' : 'Ctrl+Q', click: quitApp }
   ]);
 }
 
@@ -346,7 +359,7 @@ let updater = null;
 const notesText = (n) => { const t = Array.isArray(n) ? n.map((x) => x.note || '').join('\n') : String(n || ''); return t.replace(/<[^>]+>/g, '\n').split('\n').map((x) => x.replace(/^[-*•\s]+/, '').trim()).filter(Boolean).slice(0, 6).join('\n'); };
 function sendUpd() { if (updWin && !updWin.isDestroyed()) updWin.webContents.send('shell:update', { ...upd, current: app.getVersion(), lang: state.lang }); state.updateReady = upd.ready ? upd.version : ''; pushState(); }
 function showUpdateWindow() {
-  if (!win) return;
+  if (!win || !win.isVisible()) return; // running in the background: the update installs when the app closes, or from the green button
   if (updWin && !updWin.isDestroyed()) { updWin.show(); return sendUpd(); }
   updWin = new BrowserWindow({
     parent: win, modal: false, width: 580, height: 520, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
@@ -375,7 +388,51 @@ function checkUpdates(manual) {
   } catch { /* updater unavailable */ }
 }
 
-app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+// ---------- background running, start with the computer, tray, alerts ----------
+const PREF_DEFAULTS = { autostart: true, background: true };
+function prefsGet() { return { ...PREF_DEFAULTS, ...readJson('prefs.json', {}) }; }
+function prefsSet(v) { writeJson('prefs.json', { ...readJson('prefs.json', {}), ...v }); if (tray) tray.setContextMenu(trayMenu()); }
+function showWin() { if (!win) { createWindow(); return; } if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+function quitApp() { app.isQuitting = true; app.quit(); }
+function setAutostart(on) {
+  prefsSet({ autostart: !!on });
+  if (!app.isPackaged) return;
+  try { app.setLoginItemSettings(isMac ? { openAtLogin: !!on, openAsHidden: true } : { openAtLogin: !!on, path: process.execPath, args: ['--hidden'], name: 'SAS Office' }); } catch { /* ignore */ }
+}
+function notify(title, body) {
+  try { if (!Notification.isSupported()) return; const n = new Notification({ title, body, icon: path.join(__dirname, '..', 'build', 'icon.png'), silent: false }); n.on('click', showWin); n.show(); } catch { /* ignore */ }
+}
+function testAlert() {
+  notify(L('تجربة تنبيه — مكتب SAS', 'Test alert — SAS Office'), L('التنبيهات تعمل. ستظهر هكذا مع صوت عند وصول إشعار جديد، حتى والبرنامج في الخلفية.', 'Alerts work. New notifications appear like this with a sound, even while the app runs in the background.'));
+  siteJs('(function(){try{var C=window.AudioContext||window.webkitAudioContext;var c=new C();[[880,0],[1320,.13]].forEach(function(n){var o=c.createOscillator(),g=c.createGain(),t=c.currentTime+n[1];o.frequency.value=n[0];g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.22,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.45);o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+.5)})}catch(e){}})()');
+}
+function trayMenu() {
+  const p = prefsGet();
+  return Menu.buildFromTemplate([
+    { label: L('فتح مكتب SAS', 'Open SAS Office'), click: showWin },
+    { label: L('بحث سريع', 'Quick search'), click: () => { showWin(); setTimeout(() => openOverlay('palette'), 300); } },
+    { type: 'separator' },
+    { label: L('يعمل عند تشغيل الجهاز', 'Start with the computer'), type: 'checkbox', checked: p.autostart, click: (m) => setAutostart(m.checked) },
+    { label: L('يبقى يعمل في الخلفية عند الإغلاق', 'Keep running when closed'), type: 'checkbox', checked: p.background, click: (m) => prefsSet({ background: m.checked }) },
+    { label: L('تجربة التنبيه', 'Test an alert'), click: testAlert },
+    { type: 'separator' },
+    { label: L('إنهاء', 'Quit'), click: quitApp }
+  ]);
+}
+function createTray() {
+  try {
+    let img = nativeImage.createFromPath(path.join(__dirname, '..', 'build', isWin ? 'icon.ico' : 'icon.png'));
+    if (!isWin) img = img.resize({ width: isMac ? 18 : 22, height: isMac ? 18 : 22 });
+    tray = new Tray(img);
+    tray.setToolTip(L('مكتب SAS', 'SAS Office'));
+    tray.setContextMenu(trayMenu());
+    tray.on('click', showWin);
+    tray.on('double-click', showWin);
+  } catch { tray = null; }
+}
+
+app.on('second-instance', showWin);
+app.on('before-quit', () => { app.isQuitting = true; });
 app.whenReady().then(() => {
   nativeTheme.themeSource = 'dark';
   // camera for the QR / card scanner at the front desk, notifications for alerts
@@ -387,9 +444,12 @@ app.whenReady().then(() => {
   if (!DEV) ['https://sas-egy.net', 'https://lkphjkzvmkvoffszgpmh.supabase.co'].forEach((url) => { try { session.defaultSession.preconnect({ url, numSockets: 2 }); } catch { /* ignore */ } });
   buildMenu();
   createWindow();
+  createTray();
+  // first run: start with the computer (the person can turn it off from the menu or the tray icon)
+  { const p = readJson('prefs.json', {}); if (p.autostartSet !== true) { prefsSet({ autostartSet: true }); setAutostart(p.autostart !== false); } }
   setTimeout(() => checkUpdates(false), 3000);
   setInterval(() => checkUpdates(false), 60 * 60 * 1000);
   setInterval(() => { const on = net.isOnline(); if (on !== state.online && !state.failed) { state.online = on; pushState(); } }, 4000);
 });
-app.on('activate', () => { if (!win) createWindow(); });
-app.on('window-all-closed', () => { if (!isMac) app.quit(); });
+app.on('activate', showWin);
+app.on('window-all-closed', () => { if (!isMac && !prefsGet().background) quitApp(); });
