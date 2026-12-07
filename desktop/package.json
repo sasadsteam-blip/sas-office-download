@@ -1,7 +1,7 @@
 {
   "name": "sas-office-desktop",
   "productName": "SAS Office",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "برنامج سطح المكتب لمكتب وبوابة أكاديمية سلام الرياضية",
   "author": "Salam Academy Sports",
   "homepage": "https://sas-egy.net",
@@ -32,6 +32,7 @@
       "src/**/*",
       "build/icon.png",
       "build/icon.ico",
+      "build/badge.png",
       "package.json"
     ],
     "artifactName": "SAS-Office-${version}-${os}-${arch}.${ext}",
@@ -127,6 +128,14 @@
           "path": "/Applications"
         }
       ]
-    }
+    },
+    "protocols": [
+      {
+        "name": "SAS Office",
+        "schemes": [
+          "sas-office"
+        ]
+      }
+    ]
   }
 }

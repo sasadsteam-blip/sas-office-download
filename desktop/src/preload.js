@@ -6,7 +6,8 @@ contextBridge.exposeInMainWorld('sasDesktop', {
   focus: () => ipcRenderer.send('sas:focus'),                       // bring the window forward (notification clicked)
   attention: (n) => ipcRenderer.send('sas:attention', Number(n) || 1), // flash the taskbar / dock badge for new notifications
   setUser: (u) => ipcRenderer.send('sas:user', u || null), // who is signed in (title bar & status bar)
-  setNotices: (n) => ipcRenderer.send('sas:notices', n || {}) // unread count and latest notices (notification centre)
+  setNotices: (n) => ipcRenderer.send('sas:notices', n || {}), // unread count and latest notices (notification centre)
+  printHtml: (html, o) => ipcRenderer.invoke('sas:print-html', String(html || ''), o || {}) // receipt straight to the chosen receipt printer
 });
 // the app is always dark
 try { if (localStorage.getItem('sas-mode') === 'day') localStorage.setItem('sas-mode', 'night'); } catch (e) { /* ignore */ }

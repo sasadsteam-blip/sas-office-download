@@ -1,8 +1,8 @@
-// SAS Office 2.0 — desktop app for the academy office & staff portal (Windows / macOS).
+// SAS Office 2.2 — desktop app for the academy office & staff portal (Windows / macOS).
 // The window is the app's own shell (title bar with quick search, notification centre and account menu, a status bar,
 // splash and offline screens). The live office is shown inside it, so staff always get the latest version.
 // Public website pages open in the normal browser.
-const { app, BrowserWindow, WebContentsView, Menu, Tray, Notification, nativeImage, shell, session, ipcMain, dialog, nativeTheme, clipboard, net } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Tray, Notification, nativeImage, shell, session, ipcMain, dialog, nativeTheme, clipboard, net, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -20,6 +20,20 @@ if (!app.requestSingleInstanceLock()) { app.quit(); }
 // use the operating system's location service (Windows Location / macOS Location Services) for attendance check-in
 app.commandLine.appendSwitch('enable-features', 'WinrtGeolocationImplementation');
 app.setAppUserModelId('net.sas-egy.office');
+// links like sas-office://portal/payments open the app on that page
+try { if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient('sas-office', process.execPath, [path.resolve(process.argv[1])]); else app.setAsDefaultProtocolClient('sas-office'); } catch { /* ignore */ }
+
+// ---------- problem log (for support): userData/logs/sas-office.log, kept small ----------
+const logDir = () => path.join(app.getPath('userData'), 'logs');
+function logProblem(what, detail) {
+  try {
+    fs.mkdirSync(logDir(), { recursive: true }); const f = path.join(logDir(), 'sas-office.log');
+    try { if (fs.statSync(f).size > 512 * 1024) fs.renameSync(f, f + '.old'); } catch { /* new file */ }
+    fs.appendFileSync(f, `[${new Date().toISOString()}] v${app.getVersion()} ${what}: ${String(detail && (detail.stack || detail.message || JSON.stringify(detail)) || '').slice(0, 2000)}\n`);
+  } catch { /* ignore */ }
+}
+process.on('uncaughtException', (e) => logProblem('error', e));
+process.on('unhandledRejection', (e) => logProblem('rejection', e));
 
 // ---------- remembered window size and last page ----------
 const file = (n) => path.join(app.getPath('userData'), n);
@@ -154,7 +168,7 @@ function createWindow() {
   });
   ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, () => { state.fullscreen = win.isFullScreen(); layout(); pushState(); }));
   win.on('closed', () => { win = null; site = null; attached = false; });
-  win.on('focus', () => { unseen = 0; win.flashFrame(false); try { app.setBadgeCount(0); } catch { /* ignore */ } });
+  win.on('focus', () => { unseen = 0; win.flashFrame(false); try { app.setBadgeCount(0); } catch { /* ignore */ } setBadge(0); });
   win.webContents.on('before-input-event', onKeys);
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 
@@ -195,7 +209,7 @@ function createWindow() {
     if (!isMain || code === -3) return;
     state.failed = true; state.online = false; state.lastUrl = url || state.lastUrl; showSite(false); pushState();
   });
-  wc.on('render-process-gone', () => { state.failed = true; showSite(false); pushState(); });
+  wc.on('render-process-gone', (_e, d) => { logProblem('page stopped', d); state.failed = true; showSite(false); pushState(); });
   wc.on('page-title-updated', (_e, title) => {
     const clean = title && !/^https?:/.test(title) ? title.split('|')[0].trim() : '';
     state.title = clean; if (win) win.setTitle(clean ? clean + ' — ' + L('مكتب SAS', 'SAS Office') : L('مكتب SAS', 'SAS Office')); pushState();
@@ -222,6 +236,52 @@ function createWindow() {
 
 // ---------- title-bar actions ----------
 const go = (r) => { if (!site) return; state.failed = false; site.webContents.loadURL(SITE + '/#/' + r); };
+// a page asked for by a taskbar shortcut (--go=portal/payments) or a link (sas-office://portal/payments)
+function routeFromArgs(argv) {
+  for (const a of argv || []) {
+    let r = '';
+    if (a.startsWith('--go=')) r = a.slice(5);
+    else if (a.startsWith('sas-office://')) r = a.slice(13).replace(/^\/+/, '');
+    r = r.replace(/[^a-z0-9/_-]/gi, '').slice(0, 80);
+    if (r && STAFF_ROUTES.has(r.split('/')[0])) return r;
+    if (a === '--search') return '#search';
+  }
+  return '';
+}
+function openRoute(r) { if (!r) return; showWin(); if (r === '#search') setTimeout(() => openOverlay('palette'), 300); else setTimeout(() => go(r), win && site ? 0 : 1500); }
+// Windows taskbar: small gold dot on the icon while there are unseen notices
+let badgeImg = null;
+function setBadge(n) {
+  if (!isWin || !win) return;
+  try { if (!badgeImg) badgeImg = nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'badge.png')); win.setOverlayIcon(n > 0 ? badgeImg : null, n > 0 ? String(n) : ''); } catch { /* ignore */ }
+}
+// ---------- receipts straight to the receipt printer (chosen once in the menu), no print window ----------
+let printers = [];
+async function loadPrinters() { try { printers = win ? await win.webContents.getPrintersAsync() : []; } catch { printers = []; } return printers; }
+ipcMain.handle('sas:print-html', async (e, html, opts) => {
+  if (!site || e.sender !== site.webContents) return { ok: false };
+  const p = prefsGet(); const kind = opts && opts.kind === 'receipt' ? 'receipt' : 'doc';
+  const device = kind === 'receipt' ? p.receiptPrinter : '';
+  if (!device) return { ok: false, reason: 'no-printer' };
+  const pw = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } });
+  try {
+    await pw.loadURL('data:text/html;charset=utf-8;base64,' + Buffer.from(String(html || '').slice(0, 3e6), 'utf8').toString('base64'));
+    await new Promise((r) => setTimeout(r, 700)); // logo and fonts
+    const ok = await new Promise((res) => pw.webContents.print({ silent: true, deviceName: device, printBackground: true, margins: { marginType: 'none' } }, (done, why) => { if (!done) logProblem('print', why); res(done); }));
+    return { ok };
+  } catch (err) { logProblem('print', err); return { ok: false }; }
+  finally { setTimeout(() => { try { pw.destroy(); } catch { /* ignore */ } }, 1500); }
+});
+function printerMenu() {
+  const cur = prefsGet().receiptPrinter || '';
+  return [{ label: L('اسأل كل مرة (نافذة الطباعة)', 'Ask every time (print window)'), type: 'radio', checked: !cur, click: () => prefsSet({ receiptPrinter: '' }) },
+    ...printers.map((x) => ({ label: x.displayName || x.name, type: 'radio', checked: cur === x.name, click: () => prefsSet({ receiptPrinter: x.name }) }))];
+}
+function shortcutsHelp() {
+  const m = isMac ? '⌘' : 'Ctrl';
+  dialog.showMessageBox(win, { type: 'info', title: L('اختصارات لوحة المفاتيح', 'Keyboard shortcuts'), message: L('اختصارات لوحة المفاتيح', 'Keyboard shortcuts'), buttons: [L('تمام', 'OK')],
+    detail: [[`${m}+K`, L('بحث سريع عن لاعب أو صفحة', 'Quick search for a player or page')], [`${m}+Shift+Space`, L('فتح البرنامج والبحث من أي مكان في الجهاز', 'Open the app and search from anywhere')], [`${m}+1`, L('المكتب', 'Office')], [`${m}+2`, L('البوابة', 'Portal')], [`${m}+3`, L('شبّاك التحصيل', 'Cash desk')], [`${m}+4`, L('التسجيل والحضور', 'Registration & attendance')], [`${m}+P`, L('طباعة الصفحة', 'Print the page')], [`${m}+R / F5`, L('تحديث الصفحة', 'Reload')], [`${m}+ + / −`, L('تكبير / تصغير', 'Zoom in / out')], [`${m}+/`, L('هذه القائمة', 'This list')], [`${m}+Q`, L('إنهاء البرنامج', 'Quit')]].map((x) => x[0] + '   —   ' + x[1]).join('\n') });
+}
 const retry = () => { if (!site || !state.failed) return; state.failed = false; state.online = true; pushState(); site.webContents.loadURL(state.lastUrl || HOME); };
 const zoom = (d) => { if (!site) return; const wc = site.webContents; wc.setZoomLevel(d === 0 ? 0 : Math.max(-3, Math.min(4, wc.getZoomLevel() + d))); };
 ipcMain.on('shell:shell-ready', pushState);
@@ -238,10 +298,10 @@ ipcMain.on('sas:attention', (_e, n) => {
   if (!win) return;
   unseen += Math.max(1, Math.min(99, Number(n) || 1));
   if (isMac) app.setBadgeCount(unseen); else app.setBadgeCount && app.setBadgeCount(unseen);
-  if (!win.isFocused()) win.flashFrame(true);
+  if (!win.isFocused()) { win.flashFrame(true); setBadge(unseen); }
   if (tray) tray.setToolTip(L('مكتب SAS — ', 'SAS Office — ') + unseen + L(' إشعار جديد', ' new'));
 });
-ipcMain.on('shell:menu', (_e, pos) => appMenu().popup({ window: win, x: pos && pos.x, y: pos && pos.y }));
+ipcMain.on('shell:menu', async (_e, pos) => { await loadPrinters(); appMenu().popup({ window: win, x: pos && pos.x, y: pos && pos.y }); });
 ipcMain.on('shell:palette', () => openOverlay('palette'));
 ipcMain.on('shell:bell', () => openOverlay('notes'));
 ipcMain.on('shell:ov-close', closeOverlay);
@@ -304,6 +364,10 @@ function appMenu() {
     ] },
     { label: L('ملء الشاشة', 'Full screen'), accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => win && win.setFullScreen(!win.isFullScreen()) },
     { type: 'separator' },
+    { label: L('طابعة الإيصالات', 'Receipt printer'), submenu: printerMenu() },
+    { label: L('اختصارات لوحة المفاتيح', 'Keyboard shortcuts'), accelerator: 'CmdOrCtrl+/', click: shortcutsHelp },
+    { label: L('فتح سجل المشكلات', 'Open problem log'), click: () => { fs.mkdirSync(logDir(), { recursive: true }); shell.openPath(logDir()); } },
+    { type: 'separator' },
     { label: L('التحقق من وجود تحديث', 'Check for updates'), click: () => checkUpdates(true) },
     { label: L('مسح البيانات وتسجيل الخروج…', 'Clear data & sign out…'), click: clearData },
     { label: L('حول البرنامج', 'About SAS Office'), click: about },
@@ -336,6 +400,7 @@ function onKeys(e, input) {
   else if ((input.alt && k === 'arrowleft') || (isMac && input.meta && k === '[')) site && site.webContents.navigationHistory.canGoBack() && site.webContents.navigationHistory.goBack();
   else if ((input.alt && k === 'arrowright') || (isMac && input.meta && k === ']')) site && site.webContents.navigationHistory.canGoForward() && site.webContents.navigationHistory.goForward();
   else if (!isMac && k === 'f11') win && win.setFullScreen(!win.isFullScreen());
+  else if (mod && k === '/') shortcutsHelp();
   else hit = false;
   if (hit) e.preventDefault();
 }
@@ -431,7 +496,9 @@ function createTray() {
   } catch { tray = null; }
 }
 
-app.on('second-instance', showWin);
+app.on('second-instance', (_e, argv) => { const r = routeFromArgs(argv); if (r) openRoute(r); else showWin(); });
+app.on('open-url', (e, url) => { e.preventDefault(); const r = routeFromArgs([url]); if (app.isReady()) openRoute(r); else app.once('ready', () => setTimeout(() => openRoute(r), 2500)); });
+app.on('will-quit', () => { try { globalShortcut.unregisterAll(); } catch { /* ignore */ } });
 app.on('before-quit', () => { app.isQuitting = true; });
 app.whenReady().then(() => {
   nativeTheme.themeSource = 'dark';
@@ -447,6 +514,16 @@ app.whenReady().then(() => {
   createTray();
   // first run: start with the computer (the person can turn it off from the menu or the tray icon)
   { const p = readJson('prefs.json', {}); if (p.autostartSet !== true) { prefsSet({ autostartSet: true }); setAutostart(p.autostart !== false); } }
+  // open the app and quick search from anywhere on the computer
+  try { globalShortcut.register('CommandOrControl+Shift+Space', () => { showWin(); setTimeout(() => openOverlay('palette'), 250); }); } catch { /* taken by another app */ }
+  // taskbar right-click shortcuts (Windows)
+  if (isWin) try { app.setUserTasks([
+    { program: process.execPath, arguments: '--search', iconPath: process.execPath, iconIndex: 0, title: L('بحث سريع', 'Quick search'), description: L('ابحث عن لاعب أو صفحة', 'Find a player or page') },
+    { program: process.execPath, arguments: '--go=portal/payments', iconPath: process.execPath, iconIndex: 0, title: L('شبّاك التحصيل', 'Cash desk'), description: L('افتح شبّاك التحصيل', 'Open the cash desk') },
+    { program: process.execPath, arguments: '--go=portal/desk', iconPath: process.execPath, iconIndex: 0, title: L('التسجيل والحضور', 'Registration & attendance'), description: L('افتح التسجيل والحضور', 'Open registration & attendance') },
+    { program: process.execPath, arguments: '--go=office', iconPath: process.execPath, iconIndex: 0, title: L('المكتب', 'Office'), description: L('افتح المكتب', 'Open the office') }]); } catch { /* ignore */ }
+  { const r = routeFromArgs(process.argv); if (r) setTimeout(() => openRoute(r), 2500); }
+  setTimeout(loadPrinters, 4000);
   setTimeout(() => checkUpdates(false), 3000);
   setInterval(() => checkUpdates(false), 60 * 60 * 1000);
   setInterval(() => { const on = net.isOnline(); if (on !== state.online && !state.failed) { state.online = on; pushState(); } }, 4000);
