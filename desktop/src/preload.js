@@ -18,4 +18,7 @@ const sendLang = () => { const l = (document.documentElement && document.documen
 document.addEventListener('DOMContentLoaded', () => {
   sendLang();
   new MutationObserver(sendLang).observe(document.documentElement, { attributes: true, attributeFilter: ['lang', 'dir'] });
+  // day / night: drop-down lists, date pickers and scrollbars follow the office theme
+  const sendMode = () => ipcRenderer.send('sas:mode', document.documentElement.getAttribute('data-mode') === 'day' ? 'day' : 'night');
+  sendMode(); new MutationObserver(sendMode).observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode'] });
 });

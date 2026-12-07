@@ -354,6 +354,7 @@ ipcMain.on('sas:notices', (_e, n) => {
   pushState();
 });
 ipcMain.handle('sas:version', () => app.getVersion());
+ipcMain.on('sas:mode', (_e, m) => { const v = m === 'day' ? 'light' : 'dark'; if (nativeTheme.themeSource !== v) nativeTheme.themeSource = v; });
 ipcMain.on('sas:lang', (_e, lg) => {
   const v = lg === 'en' ? 'en' : 'ar'; if (v === state.lang) return;
   state.lang = v; prefsSet({ lang: v }); buildMenu(); pushState(); sendUpd();
