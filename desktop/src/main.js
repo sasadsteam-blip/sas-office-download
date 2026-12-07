@@ -168,7 +168,8 @@ function createWindow() {
   });
   ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, () => { state.fullscreen = win.isFullScreen(); layout(); pushState(); }));
   win.on('closed', () => { win = null; site = null; attached = false; });
-  win.on('focus', () => { unseen = 0; win.flashFrame(false); try { app.setBadgeCount(0); } catch { /* ignore */ } setBadge(0); });
+  win.on('show', () => checkSiteVersion());
+  win.on('focus', () => { checkSiteVersion(); unseen = 0; win.flashFrame(false); try { app.setBadgeCount(0); } catch { /* ignore */ } setBadge(0); });
   win.webContents.on('before-input-event', onKeys);
   win.webContents.on('will-navigate', (e) => e.preventDefault());
 
@@ -234,6 +235,33 @@ function createWindow() {
   else start();
 }
 
+
+// ---------- always run the latest site ----------
+// The app can stay open in the tray for days; the page then keeps old code in memory. When the window is shown or
+// focused (at most every 3 minutes, never while hidden) we ask the live site for its office version; if it changed,
+// the page reloads by itself — or, if someone is typing or a form is open, a small bar asks to update.
+let verAt = 0;
+async function checkSiteVersion(force) {
+  if (!site || state.failed || !win || !win.isVisible()) return;
+  if (!force && Date.now() - verAt < 180000) return; verAt = Date.now();
+  const wc = site.webContents;
+  try {
+    const r = await wc.executeJavaScript(`(async () => {
+      const m = document.querySelector('meta[name=sas-office]'); const mine = m ? m.content : '';
+      const h = await fetch('/index.html?_=' + Date.now(), { cache: 'no-store' }).then((x) => x.ok ? x.text() : '').catch(() => '');
+      const mm = /name="sas-office"\\s+content="([^"]+)"/.exec(h); const live = mm ? mm[1] : '';
+      const busy = !!document.querySelector('dialog[open], .modal.open, #p-modal:not([hidden])') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+      return { mine, live, busy };
+    })()`, true);
+    if (!r || !r.live || r.live === r.mine) return;
+    if (!r.busy) { logProblem('site updated', { from: r.mine, to: r.live }); wc.reloadIgnoringCache(); return; }
+    wc.executeJavaScript(`(() => { if (document.getElementById('sas-upd')) return; const b = document.createElement('div'); b.id = 'sas-upd'; const en = document.documentElement.lang === 'en';
+      b.style.cssText = 'position:fixed;inset-inline:0;bottom:16px;margin:auto;width:max-content;max-width:92vw;z-index:2147483000;display:flex;gap:12px;align-items:center;padding:10px 14px;border-radius:14px;background:#18211c;color:#e9efe9;border:1px solid #c8a24d80;box-shadow:0 12px 30px #0006;font:600 14px Cairo,system-ui';
+      b.innerHTML = '<span>' + (en ? 'A new version is ready' : 'فيه نسخة جديدة من النظام') + '</span><button type="button" style="background:#c8a24d;color:#10231a;border:0;border-radius:10px;padding:6px 14px;font:inherit;cursor:pointer">' + (en ? 'Update now' : 'تحديث الآن') + '</button>';
+      b.querySelector('button').onclick = () => location.reload(); document.body.appendChild(b); })()`, true).catch(() => {});
+  } catch (e) { /* offline or page busy: try again next time */ }
+}
+
 // ---------- title-bar actions ----------
 const go = (r) => { if (!site) return; state.failed = false; site.webContents.loadURL(SITE + '/#/' + r); };
 // a page asked for by a taskbar shortcut (--go=portal/payments) or a link (sas-office://portal/payments)
@@ -288,7 +316,7 @@ ipcMain.on('shell:shell-ready', pushState);
 ipcMain.on('shell:go', (_e, r) => { if (['office', 'portal', 'portal/payments', 'portal/desk'].includes(r)) go(r); });
 ipcMain.on('shell:back', () => site && site.webContents.navigationHistory.canGoBack() && site.webContents.navigationHistory.goBack());
 ipcMain.on('shell:forward', () => site && site.webContents.navigationHistory.canGoForward() && site.webContents.navigationHistory.goForward());
-ipcMain.on('shell:reload', () => { if (state.failed) retry(); else if (site) site.webContents.reload(); });
+ipcMain.on('shell:reload', () => { if (state.failed) retry(); else if (site) site.webContents.reloadIgnoringCache(); });
 ipcMain.on('shell:retry', retry);
 ipcMain.on('shell:install-update', () => { if (updater && upd.ready) { app.isQuitting = true; setImmediate(() => updater.quitAndInstall(true, true)); } });
 ipcMain.on('shell:update-later', () => { if (updWin && !updWin.isDestroyed()) updWin.close(); });
@@ -355,7 +383,7 @@ function appMenu() {
     { label: L('التسجيل والحضور', 'Registration & attendance'), accelerator: 'CmdOrCtrl+4', click: () => go('portal/desk') },
     { type: 'separator' },
     { label: L('English', 'العربية'), click: toggleLang },
-    { label: L('تحديث الصفحة', 'Reload'), accelerator: 'CmdOrCtrl+R', click: () => site && site.webContents.reload() },
+    { label: L('تحديث الصفحة', 'Reload'), accelerator: 'CmdOrCtrl+R', click: () => site && site.webContents.reloadIgnoringCache() },
     { label: L('طباعة…', 'Print…'), accelerator: 'CmdOrCtrl+P', click: () => site && site.webContents.print() },
     { label: L('حجم العرض', 'Zoom'), submenu: [
       { label: L('تكبير', 'Zoom in'), accelerator: 'CmdOrCtrl+=', click: () => zoom(0.5) },
@@ -392,7 +420,7 @@ function onKeys(e, input) {
   else if (mod && k === '2') go('portal');
   else if (mod && k === '3') go('portal/payments');
   else if (mod && k === '4') go('portal/desk');
-  else if ((mod && k === 'r') || k === 'f5') { if (state.failed) retry(); else site && (input.shift ? site.webContents.reloadIgnoringCache() : site.webContents.reload()); }
+  else if ((mod && k === 'r') || k === 'f5') { if (state.failed) retry(); else site && site.webContents.reloadIgnoringCache(); }
   else if (mod && k === 'p') site && site.webContents.print();
   else if (mod && (k === '=' || k === '+')) zoom(0.5);
   else if (mod && k === '-') zoom(-0.5);
@@ -505,6 +533,10 @@ app.whenReady().then(() => {
   // camera for the QR / card scanner at the front desk, notifications for alerts
   // camera (front-desk scanner), location (attendance check-in), notifications, clipboard
   const PERMS = ['media', 'geolocation', 'notifications', 'clipboard-sanitized-write', 'clipboard-read', 'fullscreen'];
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://sas-egy.net/*', 'https://*.sas-egy.net/*'] }, (d, cb) => {
+    const h = d.requestHeaders; if (d.resourceType === 'mainFrame' || /\/index\.html|\/sw\.js/.test(d.url)) { h['Cache-Control'] = 'no-cache'; h.Pragma = 'no-cache'; }
+    cb({ requestHeaders: h });
+  });
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(PERMS.includes(perm) && allowed(wc.getURL())));
   session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => PERMS.includes(perm) && allowed(origin || (wc && wc.getURL()) || ''));
   // open the connections to the office and its database while the window is drawing
