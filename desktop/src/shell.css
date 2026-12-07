@@ -84,3 +84,7 @@ body:not(.ready) .mid, body:not(.ready) .nav, body:not(.ready) .seg { visibility
 @keyframes slide { 0% { inset-inline-start: -40%; } 100% { inset-inline-start: 100%; } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation-duration: 0s !important; animation-iteration-count: 1 !important; } }
+
+/* 2.2.3: visible keyboard focus everywhere, calm motion when the system asks for it */
+:focus-visible{outline:2px solid #c8a24d;outline-offset:2px;border-radius:8px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}

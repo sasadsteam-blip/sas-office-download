@@ -59,3 +59,7 @@ body.notes #scrim { background: rgba(5, 8, 7, .4); backdrop-filter: none; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes drop { from { opacity: 0; transform: translate(-50%, -8px) scale(.98); } }
 @keyframes slidein { from { opacity: 0; transform: translateY(-8px); } }
+
+/* 2.2.3: visible keyboard focus everywhere, calm motion when the system asks for it */
+:focus-visible{outline:2px solid #c8a24d;outline-offset:2px;border-radius:8px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
