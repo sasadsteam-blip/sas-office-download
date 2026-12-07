@@ -255,6 +255,8 @@ async function checkSiteVersion(force) {
       return { mine, live, busy };
     })()`, true);
     if (!r || !r.live || r.live === r.mine) return;
+    // just published: wait 90 s for the servers to finish spreading the new files, then load them
+    if (!force) { if (!checkSiteVersion.wait) checkSiteVersion.wait = setTimeout(() => { checkSiteVersion.wait = null; checkSiteVersion(true); }, 90000); return; }
     if (!r.busy) { logProblem('site updated', { from: r.mine, to: r.live }); wc.reloadIgnoringCache(); return; }
     wc.executeJavaScript(`(() => { if (document.getElementById('sas-upd')) return; const b = document.createElement('div'); b.id = 'sas-upd'; const en = document.documentElement.lang === 'en';
       b.style.cssText = 'position:fixed;inset-inline:0;bottom:16px;margin:auto;width:max-content;max-width:92vw;z-index:2147483000;display:flex;gap:12px;align-items:center;padding:10px 14px;border-radius:14px;background:#18211c;color:#e9efe9;border:1px solid #c8a24d80;box-shadow:0 12px 30px #0006;font:600 14px Cairo,system-ui';
