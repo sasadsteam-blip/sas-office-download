@@ -197,7 +197,7 @@ function createWindow() {
     if (first) shell.openExternal(url);
     wc.loadURL(HOME);
   };
-  wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) { guard(url); pushState(); } });
+  wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) { guard(url); pushState(); checkSiteVersion(); } });
   wc.on('did-navigate', (_e, url) => { guard(url); pushState(); });
   wc.on('did-start-loading', () => { state.loading = true; pushState(); });
   wc.on('did-stop-loading', () => { state.loading = false; pushState(); });
@@ -243,13 +243,14 @@ function createWindow() {
 let verAt = 0;
 async function checkSiteVersion(force) {
   if (!site || state.failed || !win || !win.isVisible()) return;
-  if (!force && Date.now() - verAt < 180000) return; verAt = Date.now();
+  if (!force && Date.now() - verAt < 120000) return; verAt = Date.now();
   const wc = site.webContents;
   try {
     const r = await wc.executeJavaScript(`(async () => {
-      const m = document.querySelector('meta[name=sas-office]'); const mine = m ? m.content : '';
+      const RX = /[\\w.-]+\\.(?:js|css)\\?v=[\\w.-]+/g; const have = {};
+      document.querySelectorAll('script[src],link[href],meta[name=sas-office]').forEach((e) => ((e.getAttribute('src') || e.getAttribute('href') || e.getAttribute('content') || '').match(RX) || []).forEach((x) => { have[x] = 1; }));
       const h = await fetch('/index.html?_=' + Date.now(), { cache: 'no-store' }).then((x) => x.ok ? x.text() : '').catch(() => '');
-      const mm = /name="sas-office"\\s+content="([^"]+)"/.exec(h); const live = mm ? mm[1] : '';
+      const all = h.match(RX) || []; const mine = 'x'; const live = all.length && all.some((x) => !have[x]) ? 'new' : 'x';
       const busy = !!document.querySelector('dialog[open], .modal.open, #p-modal:not([hidden])') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
       return { mine, live, busy };
     })()`, true);
