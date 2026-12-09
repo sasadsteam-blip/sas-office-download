@@ -22,3 +22,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const sendMode = () => ipcRenderer.send('sas:mode', document.documentElement.getAttribute('data-mode') === 'day' ? 'day' : 'night');
   sendMode(); new MutationObserver(sendMode).observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode'] });
 });
+
+// 2.3.0 — a card scanner types fast and ends with Enter. When that happens while no text box is selected,
+// the app opens the check-in desk with the card (the desk itself checks who may record attendance).
+(() => {
+  let buf = '', lastT = 0;
+  const editable = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || editable(document.activeElement)) { buf = ''; return; }
+    const now = Date.now(); if (now - lastT > 60) buf = ''; lastT = now;
+    if (e.key === 'Enter') { if (buf.length >= 4) { ipcRenderer.send('sas:scan', buf); e.preventDefault(); } buf = ''; return; }
+    if (e.key && e.key.length === 1 && /[0-9A-Za-z-]/.test(e.key)) buf += e.key; else buf = '';
+  }, true);
+})();

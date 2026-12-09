@@ -88,3 +88,8 @@ body:not(.ready) .mid, body:not(.ready) .nav, body:not(.ready) .seg { visibility
 /* 2.2.3: visible keyboard focus everywhere, calm motion when the system asks for it */
 :focus-visible{outline:2px solid #c8a24d;outline-offset:2px;border-radius:8px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* 2.3.0 — alerts paused */
+.quiet{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:#e3c986;cursor:pointer;-webkit-app-region:no-drag}
+.quiet:hover{background:#ffffff12}
+.quiet[hidden]{display:none}

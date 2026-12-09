@@ -64,7 +64,7 @@ function pushState() {
   if (!win || win.isDestroyed()) return;
   const wc = site && site.webContents; const h = wc && wc.navigationHistory;
   win.webContents.send('shell:state', {
-    ...state, overlay: overlayOn, version: app.getVersion(), section: wc ? sectionOf(wc.getURL()) : '',
+    ...state, quiet: quietOn(), overlay: overlayOn, version: app.getVersion(), section: wc ? sectionOf(wc.getURL()) : '',
     canBack: !!(h && h.canGoBack()), canForward: !!(h && h.canGoForward())
   });
 }
@@ -203,6 +203,7 @@ function createWindow() {
   wc.on('did-stop-loading', () => { state.loading = false; pushState(); });
   wc.on('did-finish-load', () => {
     if (state.failed) return;
+    wc.executeJavaScript(`window.SAS_QUIET_UNTIL=${quietOn() ? quietUntil() : 0}`).catch(() => {});
     state.ready = true; state.online = true; state.slow = false;
     setTimeout(() => { showSite(true); pushState(); }, attached ? 0 : 250);
   });
@@ -286,6 +287,44 @@ function setBadge(n) {
   if (!isWin || !win) return;
   try { if (!badgeImg) badgeImg = nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'badge.png')); win.setOverlayIcon(n > 0 ? badgeImg : null, n > 0 ? String(n) : ''); } catch { /* ignore */ }
 }
+// ---------- quiet alerts (2.3.0): no chime, no pop-up, no flashing for a while — notices still arrive and are counted ----------
+const quietUntil = () => Number(prefsGet().quietUntil || 0);
+const quietOn = () => quietUntil() > Date.now();
+function sendQuiet() { siteJs(`window.SAS_QUIET_UNTIL=${quietOn() ? quietUntil() : 0}`); state.quiet = quietOn(); pushState(); if (tray) tray.setContextMenu(trayMenu()); }
+function setQuiet(kind) {
+  let until = 0;
+  if (kind === 'hour') until = Date.now() + 3600e3;
+  else if (kind === 'morning') { const d = new Date(); d.setDate(d.getDate() + (d.getHours() >= 8 ? 1 : 0)); d.setHours(8, 0, 0, 0); until = d.getTime(); }
+  prefsSet({ quietUntil: until }); sendQuiet();
+  clearTimeout(setQuiet.t); if (until) setQuiet.t = setTimeout(sendQuiet, Math.min(until - Date.now() + 500, 2147483000));
+}
+const quietMenu = () => [
+  { label: L('التنبيهات شغّالة', 'Alerts on'), type: 'radio', checked: !quietOn(), click: () => setQuiet('') },
+  { label: L('إيقاف الصوت والتنبيهات ساعة', 'Quiet for one hour'), type: 'radio', checked: quietOn() && quietUntil() - Date.now() <= 3600e3, click: () => setQuiet('hour') },
+  { label: L('إيقافها لحد 8 الصبح', 'Quiet until 8 am'), type: 'radio', checked: quietOn() && quietUntil() - Date.now() > 3600e3, click: () => setQuiet('morning') }
+];
+// ---------- card scanner from any page (2.3.0): a card read while no text box is selected opens the check-in desk ----------
+ipcMain.on('sas:scan', (_e, code) => {
+  if (prefsGet().scanAnywhere === false || !site) return;
+  const c = String(code || '').replace(/[^0-9A-Za-z-]/g, '').slice(0, 40); if (c.length < 4) return;
+  siteJs(`window.__sasDesk && window.__sasDesk.player(null, 'attend', ${JSON.stringify(c)})`);
+});
+// ---------- a second window (2.3.0): e.g. the cash desk on one screen and the office on another ----------
+const extraWins = new Set();
+function openExtraWindow(url) {
+  const w = new BrowserWindow({
+    width: 1280, height: 820, minWidth: 900, minHeight: 600, backgroundColor: '#131916', autoHideMenuBar: true, title: L('مكتب SAS', 'SAS Office'),
+    icon: path.join(__dirname, '..', 'build', isWin ? 'icon.ico' : 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
+  });
+  const wc = w.webContents;
+  wc.setWindowOpenHandler(({ url: u }) => { if (/^(https?:|mailto:|tel:|whatsapp:)/.test(u) && !allowed(u)) shell.openExternal(u); return { action: allowed(u) ? 'allow' : 'deny' }; });
+  wc.on('will-navigate', (e, u) => { if (!allowed(u)) { e.preventDefault(); if (/^(https?:|mailto:|tel:)/.test(u)) shell.openExternal(u); } });
+  wc.on('dom-ready', () => { wc.insertCSS(SITE_CSS).catch(() => {}); wc.executeJavaScript(`window.SAS_QUIET_UNTIL=${quietOn() ? quietUntil() : 0}`).catch(() => {}); });
+  wc.on('before-input-event', (e, input) => { const mod = isMac ? input.meta : input.control; const k = (input.key || '').toLowerCase(); if (input.type === 'keyDown' && ((mod && k === 'r') || k === 'f5')) { e.preventDefault(); wc.reload(); } });
+  w.loadURL(url && url.startsWith(SITE + '/#/') ? url : SITE + '/#/portal/payments');
+  extraWins.add(w); w.on('closed', () => extraWins.delete(w));
+}
 // ---------- receipts straight to the receipt printer (chosen once in the menu), no print window ----------
 let printers = [];
 async function loadPrinters() { try { printers = win ? await win.webContents.getPrintersAsync() : []; } catch { printers = []; } return printers; }
@@ -311,7 +350,7 @@ function printerMenu() {
 function shortcutsHelp() {
   const m = isMac ? '⌘' : 'Ctrl';
   dialog.showMessageBox(win, { type: 'info', title: L('اختصارات لوحة المفاتيح', 'Keyboard shortcuts'), message: L('اختصارات لوحة المفاتيح', 'Keyboard shortcuts'), buttons: [L('تمام', 'OK')],
-    detail: [[`${m}+K`, L('بحث سريع عن لاعب أو صفحة', 'Quick search for a player or page')], [`${m}+Shift+Space`, L('فتح البرنامج والبحث من أي مكان في الجهاز', 'Open the app and search from anywhere')], [`${m}+1`, L('المكتب', 'Office')], [`${m}+2`, L('البوابة', 'Portal')], [`${m}+3`, L('شبّاك التحصيل', 'Cash desk')], [`${m}+4`, L('التسجيل والحضور', 'Registration & attendance')], [`${m}+P`, L('طباعة الصفحة', 'Print the page')], [`${m}+R / F5`, L('تحديث الصفحة', 'Reload')], [`${m}+ + / −`, L('تكبير / تصغير', 'Zoom in / out')], [`${m}+/`, L('هذه القائمة', 'This list')], [`${m}+Q`, L('إنهاء البرنامج', 'Quit')]].map((x) => x[0] + '   —   ' + x[1]).join('\n') });
+    detail: [[`${m}+K`, L('بحث سريع عن لاعب أو صفحة', 'Quick search for a player or page')], [`${m}+Shift+N`, L('نافذة إضافية (شاشة تانية)', 'Another window (second screen)')], [`${m}+Shift+Space`, L('فتح البرنامج والبحث من أي مكان في الجهاز', 'Open the app and search from anywhere')], [`${m}+1`, L('المكتب', 'Office')], [`${m}+2`, L('البوابة', 'Portal')], [`${m}+3`, L('شبّاك التحصيل', 'Cash desk')], [`${m}+4`, L('التسجيل والحضور', 'Registration & attendance')], [`${m}+P`, L('طباعة الصفحة', 'Print the page')], [`${m}+R / F5`, L('تحديث الصفحة', 'Reload')], [`${m}+ + / −`, L('تكبير / تصغير', 'Zoom in / out')], [`${m}+/`, L('هذه القائمة', 'This list')], [`${m}+Q`, L('إنهاء البرنامج', 'Quit')]].map((x) => x[0] + '   —   ' + x[1]).join('\n') });
 }
 const retry = () => { if (!site || !state.failed) return; state.failed = false; state.online = true; pushState(); site.webContents.loadURL(state.lastUrl || HOME); };
 const zoom = (d) => { if (!site) return; const wc = site.webContents; wc.setZoomLevel(d === 0 ? 0 : Math.max(-3, Math.min(4, wc.getZoomLevel() + d))); };
@@ -321,6 +360,7 @@ ipcMain.on('shell:back', () => site && site.webContents.navigationHistory.canGoB
 ipcMain.on('shell:forward', () => site && site.webContents.navigationHistory.canGoForward() && site.webContents.navigationHistory.goForward());
 ipcMain.on('shell:reload', () => { if (state.failed) retry(); else if (site) site.webContents.reloadIgnoringCache(); });
 ipcMain.on('shell:retry', retry);
+ipcMain.on('shell:quiet-off', () => setQuiet(''));
 ipcMain.on('shell:install-update', () => { if (updater && upd.ready) { app.isQuitting = true; setImmediate(() => updater.quitAndInstall(true, true)); } });
 ipcMain.on('shell:update-later', () => { if (updWin && !updWin.isDestroyed()) updWin.close(); });
 ipcMain.on('shell:update-ready-ui', () => sendUpd());
@@ -329,7 +369,7 @@ ipcMain.on('sas:attention', (_e, n) => {
   if (!win) return;
   unseen += Math.max(1, Math.min(99, Number(n) || 1));
   if (isMac) app.setBadgeCount(unseen); else app.setBadgeCount && app.setBadgeCount(unseen);
-  if (!win.isFocused()) { win.flashFrame(true); setBadge(unseen); }
+  if (!win.isFocused()) { if (!quietOn()) win.flashFrame(true); setBadge(unseen); }
   if (tray) tray.setToolTip(L('مكتب SAS — ', 'SAS Office — ') + unseen + L(' إشعار جديد', ' new'));
 });
 ipcMain.on('shell:menu', async (_e, pos) => { await loadPrinters(); appMenu().popup({ window: win, x: pos && pos.x, y: pos && pos.y }); });
@@ -408,6 +448,9 @@ function appMenu() {
     { label: L('يعمل عند تشغيل الجهاز', 'Start with the computer'), type: 'checkbox', checked: prefsGet().autostart, click: (m) => setAutostart(m.checked) },
     { label: L('يبقى يعمل في الخلفية عند الإغلاق', 'Keep running when closed'), type: 'checkbox', checked: prefsGet().background, click: (m) => prefsSet({ background: m.checked }) },
     { label: L('تجربة التنبيه', 'Test an alert'), click: testAlert },
+    { label: L('إيقاف التنبيهات مؤقتًا', 'Pause alerts'), submenu: quietMenu() },
+    { label: L('قراءة الكارت من أي صفحة', 'Read cards from any page'), type: 'checkbox', checked: prefsGet().scanAnywhere !== false, click: (m) => prefsSet({ scanAnywhere: m.checked }) },
+    { label: L('فتح نافذة إضافية (شاشة تانية)', 'Open another window (second screen)'), accelerator: 'CmdOrCtrl+Shift+N', click: () => openExtraWindow(site && site.webContents.getURL()) },
     { type: 'separator' },
     { label: L('إنهاء', 'Quit'), accelerator: isMac ? 'Cmd+Q' : 'Ctrl+Q', click: quitApp }
   ]);
@@ -433,6 +476,7 @@ function onKeys(e, input) {
   else if ((input.alt && k === 'arrowright') || (isMac && input.meta && k === ']')) site && site.webContents.navigationHistory.canGoForward() && site.webContents.navigationHistory.goForward();
   else if (!isMac && k === 'f11') win && win.setFullScreen(!win.isFullScreen());
   else if (mod && k === '/') shortcutsHelp();
+  else if (mod && input.shift && k === 'n') openExtraWindow(site && site.webContents.getURL());
   else hit = false;
   if (hit) e.preventDefault();
 }
@@ -512,6 +556,7 @@ function trayMenu() {
     { label: L('يعمل عند تشغيل الجهاز', 'Start with the computer'), type: 'checkbox', checked: p.autostart, click: (m) => setAutostart(m.checked) },
     { label: L('يبقى يعمل في الخلفية عند الإغلاق', 'Keep running when closed'), type: 'checkbox', checked: p.background, click: (m) => prefsSet({ background: m.checked }) },
     { label: L('تجربة التنبيه', 'Test an alert'), click: testAlert },
+    { label: quietOn() ? L('التنبيهات موقوفة مؤقتًا', 'Alerts paused') : L('إيقاف التنبيهات مؤقتًا', 'Pause alerts'), submenu: quietMenu() },
     { type: 'separator' },
     { label: L('إنهاء', 'Quit'), click: quitApp }
   ]);
