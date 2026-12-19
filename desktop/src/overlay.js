@@ -52,8 +52,8 @@
     });
     const p0 = (r.players || [])[0];
     if (p0) {
-      if (p0.barcode) items.push({ group: t.actions, icon: 'attend', title: t.attend(p0.name), act: { kind: 'player', id: p0.id, how: 'attend', barcode: p0.barcode, name: p0.name } });
-      items.push({ group: t.actions, icon: 'pay', title: t.pay(p0.name), act: { kind: 'player', id: p0.id, how: 'pay', name: p0.name } });
+      if (p0.barcode && r.canAttend !== false) items.push({ group: t.actions, icon: 'attend', title: t.attend(p0.name), act: { kind: 'player', id: p0.id, how: 'attend', barcode: p0.barcode, name: p0.name } });
+      if (r.canPay !== false) items.push({ group: t.actions, icon: 'pay', title: t.pay(p0.name), act: { kind: 'player', id: p0.id, how: 'pay', name: p0.name } });
     }
     (r.pages || []).forEach((pg) => items.push({ group: t.pages, icon: 'page', title: pg.title, side: pg.group, act: { kind: 'page', href: pg.href } }));
     sel = 0; paint();
